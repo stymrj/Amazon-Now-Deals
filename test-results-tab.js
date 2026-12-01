@@ -24,7 +24,7 @@ global.window = {
 global.document = { cookie: '', querySelector: () => null, querySelectorAll: () => [], documentElement: { innerHTML: '' } };
 global.location = { hostname: 'www.amazon.in', search: '' };
 const session = new Map();
-global.sessionStorage = { getItem: key => session.get(key), setItem: (key, value) => session.set(key, value) };
+global.sessionStorage = { getItem: key => session.get(key), setItem: (key, value) => session.set(key, value), removeItem: key => session.delete(key) };
 function fixtureCard(opening, body) {
   const attr = (tag, name) => tag?.match(new RegExp('(?:^|\\s)' + name + '=["\']([^"\']*)["\']'))?.[1] ?? null;
   const text = html => html.replace(/<[^>]*>/g, '');
@@ -75,7 +75,8 @@ const head = src.slice(src.indexOf('(function boot() {'), end);
 const delays = [];
 const lib = (setTimeout => eval(head + `
 var store = { brandId: 'TESTBRAND1', lat: '28.61', lon: '77.20', groups: [] };
-return { extract, normalise, price, first, guessBrand, classifyFetchError, pageResult, extractFromSearchHtml, selfTest, toCSV, fetchPage, esc, jobs: P.jobs, searchJobs: P.searchJobs, groups: GROUPS, brandId, deliveryInfo, store };
+const save = () => {};
+return { extract, normalise, price, first, guessBrand, classifyFetchError, pageResult, extractFromSearchHtml, selfTest, toCSV, fetchPage, esc, jobs: P.jobs, searchJobs: P.searchJobs, groups: GROUPS, brandId, locInput: P.locInput, deliveryInfo, nativeLocationButton, store };
 })();`))((fn, ms) => { delays.push(ms); fn(); });
 
 const bootGuard = head.slice(0, head.indexOf("  // The page's own window"));
@@ -99,6 +100,22 @@ legacyRunning = false;
 legacyChange();
 check('legacy upgrade mounts only after the outgoing scan has settled',
   mounts === 1 && hidden === 1 && legacySettings.newFavorite && legacySettings.lastScan === 1);
+
+const oldQueryAll = document.querySelectorAll;
+for (const [location, label] of [['#glow-ingress-line2', 'Gurugram 122001'], ['#glow-ingress-line1', 'Delivering to 122001'],
+  ['[data-testid="amazon-now-location"]', 'Change location, 122001'], ['#nav-global-location-popover-link', 'Home 122001']]) {
+  document.querySelectorAll = selector => selector.includes(location) ? [{ textContent: '' }, { getAttribute: () => label }] : [];
+  check('location detection accepts the active pincode in ' + location, lib.deliveryInfo().pincode === '122001');
+}
+document.querySelectorAll = () => [{ textContent: 'Apartment 38299107 and invalid 012345' }];
+check('location detection ignores longer numbers and invalid pincodes', !lib.deliveryInfo().pincode);
+const hiddenLocation = { getClientRects: () => [] }, nativeLocation = { getClientRects: () => [1], getAttribute: () => null };
+document.querySelectorAll = selector => selector.includes('#nav-global-location-popover-link')
+  ? [hiddenLocation, nativeLocation].map(button => ({ closest: () => button })) : [];
+global.getComputedStyle = () => ({ visibility: 'visible' });
+check('location action selects the visible native control instead of a hidden duplicate', lib.nativeLocationButton() === nativeLocation);
+delete global.getComputedStyle;
+document.querySelectorAll = oldQueryAll;
 
 // ---- grab unitOf (+ its UNITS table) from the Filtering section ----
 function grabFn(name) {
@@ -199,6 +216,22 @@ function renderCards(products) {
   const beforeScopedCalls = referenceCalls.length;
   await lib.fetchPage(cases[0][0], 2, {}, 3);
   check('page Brand ID is reused from session storage even when no longer in the markup', referenceCalls.at(-1)?.[0] === cases[0][1] && referenceCalls.length === beforeScopedCalls + 1);
+  const savedDeals = { _cache: { a: {} }, prices: { a: 1 }, hist: { a: [[1, 1]] }, lastScan: 1, list: { a: 1 } };
+  Object.assign(lib.store, savedDeals);
+  const locationState = { products: new Map([['a', {}]]) };
+  let persistedLocationStore;
+  const syncLocation = new Function('deliveryInfo', 'S', 'store', 'save',
+    'let lastPincode = "122001", locationRequested = false, locationHint = false; const locationKey = "test-pincode"; return ' + grabFn('syncDeliveryLocation'))(
+    () => ({ pincode: '110001' }), locationState, lib.store, () => { persistedLocationStore = { ...lib.store }; });
+  syncLocation();
+  check('changing pincode invalidates only the Brand ID, preserves deal data and prompts a rescan without saving a lock',
+    locationState.locationChanged && locationState.products.has('a') && !lib.brandId() && !session.has('__aznowBrandId')
+    && !persistedLocationStore.locationChanged && !persistedLocationStore.locationNeedsBrand
+    && Object.entries(savedDeals).every(([key, value]) => persistedLocationStore[key] === value));
+  global.document.querySelectorAll = () => [{ textContent: '{"almBrandId":"NEWBRAND1"}' }];
+  check('the Brand ID detected from the location page replaces the cache',
+    lib.brandId() === 'NEWBRAND1' && session.get('__aznowBrandId') === 'NEWBRAND1');
+  global.document.querySelectorAll = () => [];
   session.clear();
   lib.store.brandId = '';
   const missing = await lib.fetchPage({ kind: 'top' }, 1, {});
@@ -226,20 +259,32 @@ function renderCards(products) {
   const scanState = { products: new Map(), fetchErrors: new Map(), tab: 'best' };
   const scanJobs = [kwJob];
   const toasts = [];
+  let syncScanLocation = () => {}, scanSaves = 0, priceWrites = 0;
   let useSelectedGroups = false;
   const progressive = [];
   const filterStart = src.indexOf('  const DISCOUNT_TIERS');
   const filterEnd = src.indexOf('  // ───────────────────────── UI', filterStart);
-  const runScan = new Function('P', 'store', 'S', 'OFFSITE', 'render', 'scheduleRender', 'ingest', 'recordPrices', 'save', 'notify', 'toast', 'rq',
-    scanConstants + src.slice(src.indexOf('  const PRICE_BANDS'), src.indexOf('  const UNIT_LABELS')) + 'return async ' + grabFn('scan'))(
+  const runScan = new Function('P', 'store', 'S', 'OFFSITE', 'render', 'scheduleRender', 'ingest', 'recordPrices', 'save', 'notify', 'toast', 'rq', 'syncDeliveryLocation',
+    scanConstants + src.slice(src.indexOf('  const PRICE_BANDS'), src.indexOf('  const UNIT_LABELS'))
+    + src.match(/const RELOAD_LOCATION = .+;/)[0] + ' return async ' + grabFn('scan'))(
     { jobs: st => useSelectedGroups ? lib.jobs(st) : scanJobs, searchJobs: lib.searchJobs, pace: async () => {}, fetchPage: lib.fetchPage,
       brandId: lib.brandId, deliveryInfo: lib.deliveryInfo }, scanStore, scanState,
     false, () => {}, () => progressive.push([scanState.scanning, scanState.products.size, scanState.fetched]), products => {
       const before = scanState.products.size;
       for (const p of products) if (!scanState.products.has(p.id)) scanState.products.set(p.id, p);
       return scanState.products.size - before;
-    }, () => {}, () => {}, () => {}, msg => toasts.push(msg), 0);
+    }, () => { priceWrites++; }, () => { scanSaves++; }, () => {}, msg => toasts.push(msg), 0, () => syncScanLocation());
+  scanState.locationChanged = true;
+  session.delete('__aznowBrandId');
+  lib.store.brandId = '';
   await runScan();
+  check('scanning is blocked after a location change without a Brand ID and prompts for reload',
+    !offsets.length && !scanState.scanning && /Reload the page after changing location/.test(toasts.pop()));
+  lib.locInput('brandId', 'MANUALBRAND');
+  await runScan();
+  check('entering a manual Brand ID in Tools allows a scan after a location change',
+    !scanState.locationChanged && scanState.ctl.debug.brand.id === 'MANUALBRAND' && offsets.length > 0);
+  lib.locInput('brandId', 'TESTBRAND1');
   check('browser scan follows cursor across empty pages and stops on hasMoreWidgets=false', offsets.join() === '0,24,31', offsets.join());
   offsets.length = 0;
   const fallbackPages = [cursorPage(undefined, true), cursorPage(8, true), cursorPage(undefined, true), cursorPage(undefined, false)];
@@ -252,6 +297,24 @@ function renderCards(products) {
   await runScan();
   check('category scan increments cursorless offsets by one and follows explicit cursors', offsets.join() === '0,1,8,9', offsets.join());
   scanJobs[0] = kwJob;
+  let pin = '122001', releaseOldPage;
+  syncScanLocation = new Function('deliveryInfo', 'S', 'store', 'save', 'stopScan',
+    'let lastPincode = "122001", locationRequested = false, locationHint = false, rq = 0; const locationKey = "test-pincode"; return ' + grabFn('syncDeliveryLocation'))(
+    () => ({ pincode: pin }), scanState, lib.store, () => {},
+    () => { scanState.ctl.stop = true; scanState.ctl.controller.abort(); });
+  const writesBeforeMove = priceWrites, savesBeforeMove = scanSaves;
+  global.window.fetch = () => new Promise(resolve => { releaseOldPage = resolve; });
+  const oldAreaScan = runScan();
+  const oldAreaCtl = scanState.ctl;
+  pin = '110001';
+  releaseOldPage(resp({ json: fixture }));
+  await oldAreaScan;
+  check('a location change aborts the old scan, dropping its pending page and all scan price writes and saves',
+    oldAreaCtl.controller.signal.aborted && oldAreaCtl.disposed && !scanState.scanning
+    && !scanState.products.size && scanState.scanDetails[0].stop === 'Delivery location changed'
+    && priceWrites === writesBeforeMove && scanSaves === savesBeforeMove);
+  syncScanLocation = () => {};
+  lib.locInput('brandId', 'TESTBRAND1');
   // 5b. tez empty on page 1 -> /s HTML fallback returns cards (sponsored skipped).
   const html = '<div data-asin="B0FB000001"><h2><a href="/dp/B0FB000001?almBrandId=TESTBRAND1"><span>Diwali Diya Set</span></a></h2><span data-csa-c-price-to-pay="99" data-csa-c-strike-through-price="329"></span><img class="s-image" src="https://example.com/d1.jpg"></div>'
     + '<div data-asin="B0FB000002"><h2><a><span>Sponsored Diya</span></a></h2><span class="puis-sponsored-label-text">Sponsored</span><span data-csa-c-price-to-pay="10" data-csa-c-strike-through-price="20"></span></div>'
@@ -304,7 +367,7 @@ function renderCards(products) {
       && !url.searchParams.has('k') && url.searchParams.get('page') === String(i + 1)));
   const unverified = mixedHtml.replace(organic, '');
   const htmlWithPrivateData = '<meta content="private-token"><p>private-address</p>' + unverified;
-  global.document.querySelector = selector => selector === '#glow-ingress-line2' ? { textContent: 'Mumbai 400001' } : null;
+  global.document.querySelectorAll = selector => selector === '#glow-ingress-line2' ? [{ textContent: 'Mumbai 400001' }] : [];
   global.location.search = '?almBrandId=TESTBRAND1';
   global.window.fetch = async () => resp({ ct: 'text/html', text: htmlWithPrivateData });
   await runScan('top');
@@ -319,7 +382,7 @@ function renderCards(products) {
       && entry.bytes > 0 && entry.ms >= 0 && entry.cardsFound === 4 && entry.kept === 0 && entry.dropped === 4 && entry.why));
   check('empty HTML preview retains tag structure without attributes or personal text',
     report.firstEmptyHtml.preview.startsWith('<meta><p></p>') && !JSON.stringify(report).includes('private-'));
-  global.document.querySelector = () => null;
+  global.document.querySelectorAll = () => [];
   global.location.search = '';
   global.window.fetch = async url => {
     const { pathname, searchParams } = new URL(url);
@@ -509,7 +572,7 @@ function renderCards(products) {
   ];
   const filterState = { q: '', tab: 'best', products: new Map(compareDeals.map(p => [p.id, p])), cat: 'Staples' };
   const { filtered: selectDeals, refinementUI } = new Function('S', 'store', 'esc', 'chip', '$inr',
-    grabFn('brandLabel') + src.slice(filterStart, filterEnd) + grabFn('refinementUI') + '\nreturn { filtered, refinementUI };')(
+    grabFn('brandLabel') + src.slice(filterStart, filterEnd) + grabFn('refinementUI') + grabFn('resultSort') + '\nreturn { filtered, refinementUI };')(
     filterState, filterSettings, lib.esc, () => '', n => '₹' + n);
   const matches = () => selectDeals().map(p => p.id).join();
   const brandOptions = new Function(grabFn('brandLabel') + grabFn('brandOptions') + '\nreturn brandOptions;')();
@@ -559,6 +622,8 @@ function renderCards(products) {
     ['a', { ...compareDeals[0], save: 100, unit: undefined }],
   ]);
   const noUnits = refinementUI();
+  filterState.filtersOpen = true;
+  check('mobile filter disclosure renders the shared results filters expanded', refinementUI().includes('class="refine expanded"'));
   check('saved unit price sort remains visible without units and orders unmeasured deals by discount',
     matches() === 'a,d' && noUnits.includes('<option value="unit" selected>Unit price'));
   check('all results tabs show the requested sort choices',
@@ -598,6 +663,24 @@ function renderCards(products) {
   const changed = loadStore(platform, groups, storage);
   check('subsequent loads retain a changed minimum and sort', changed.minDisc === 30 && changed.sort === 'save');
   const clickCode = src.slice(src.indexOf("  root.addEventListener('click'"), src.indexOf("  document.addEventListener('keydown'"));
+  {
+    const state = {}, focus = [];
+    let click;
+    const root = {
+      addEventListener: (_, handler) => { click = handler; },
+      getElementById: id => id === 'deal-filters' ? {
+        querySelector: selector => selector === 'button' && { focus: () => focus.push('first filter') },
+        scrollIntoView() {}
+      } : null,
+      querySelector: selector => selector === '[data-act=refine]' && { focus: () => focus.push('Filters button') }
+    };
+    new Function('root', 'S', 'store', 'render', clickCode)(root, state, {}, () => {});
+    const toggleFilters = () => click({ target: { closest: () => ({ dataset: { act: 'refine' } }) } });
+    toggleFilters();
+    check('opening mobile filters moves focus to the first filter', state.filtersOpen && focus.at(-1) === 'first filter');
+    toggleFilters();
+    check('closing mobile filters returns focus to the disclosure button', !state.filtersOpen && focus.at(-1) === 'Filters button');
+  }
   const draftHandlers = {};
   const chosen = loadStore(platform, groups, storage);
   const draftState = { products: new Map() };
