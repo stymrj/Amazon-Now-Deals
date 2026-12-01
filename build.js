@@ -28,7 +28,7 @@ fs.writeFileSync(path.join(__dirname, 'dist/deals.js'), code);
 const header = `// ==UserScript==
 // @name         PriceDrop Hunter for Amazon Now
 // @namespace    amazon-now-deals
-// @version      2.0.0
+// @version      2.1.0
 // @description  Scan Amazon Now by category and keyword, rank deals by real savings, and track price drops between scans.
 // @match        https://www.amazon.in/*
 // @run-at       document-idle

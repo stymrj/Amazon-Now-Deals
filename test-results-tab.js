@@ -1,9 +1,10 @@
-// Regression test for the v2 fetch layer (Amazon Now) — run: node test-results-tab.js
+// Regression test for the Amazon Now fetch layer — run: node test-results-tab.js
 // Loads the real parser/fetch functions out of src/deals.js (relative path), feeds
 // them the sample tez payload in fixtures/sample-api.json, and checks that every
 // fetched item renders as a card. Also covers the self-test, the /s HTML fallback,
 // retry/backoff, error diagnostics, CSV export and unit-price math. No network.
 const fs = require('fs'), path = require('path');
+const fullScanFixture = require('./fixtures/full-scan');
 const ROOT = __dirname;
 const src = fs.readFileSync(path.join(ROOT, 'src/deals.js'), 'utf8');
 let pass = 0, fail = 0;
@@ -13,10 +14,55 @@ function check(name, ok, extra) {
 }
 
 // ---- stub the browser globals the fetch layer touches at load/call time ----
-global.window = { fetch: null };
+global.window = {
+  set fetch(mock) {
+    this.request = async (url, options) => ({ url, ...await mock(url, options) });
+  },
+  get fetch() { return this.request; }
+};
 global.document = { cookie: '', querySelector: () => null, querySelectorAll: () => [], documentElement: { innerHTML: '' } };
 global.location = { hostname: 'www.amazon.in', search: '' };
-global.sessionStorage = { getItem: () => null, setItem: () => {} };
+const session = new Map();
+global.sessionStorage = { getItem: key => session.get(key), setItem: (key, value) => session.set(key, value) };
+function fixtureCard(opening, body) {
+  const attr = (tag, name) => tag?.match(new RegExp('(?:^|\\s)' + name + '=["\']([^"\']*)["\']'))?.[1] ?? null;
+  const text = html => html.replace(/<[^>]*>/g, '');
+  const tags = body.match(/<[\w-]+\b[^>]*>/g) || [];
+  const byAttr = name => tags.find(tag => attr(tag, name) !== null);
+  const textNode = value => value == null ? null : { textContent: text(value) };
+  return {
+    getAttribute: name => attr(opening, name),
+    textContent: text(body),
+    querySelector(selector) {
+      if (selector.startsWith('.puis-sponsored')) return /puis-sponsored-label-text|sp-sponsored-result/.test(body) ? {} : null;
+      if (selector.startsWith('h2')) return textNode(body.match(/<h2\b[^>]*>([\s\S]*?)<\/h2>/)?.[1] || body.match(/data-cy="title-recipe"[^>]*>([^<]+)/)?.[1]);
+      if (selector.startsWith('.a-price')) {
+        const strike = !selector.includes(':not');
+        const prices = [...body.matchAll(/<span class="a-price"([^>]*)>\s*<span class="a-offscreen">([^<]+)/g)];
+        return textNode(prices.find(match => match[1].includes('data-a-strike') === strike)?.[2]);
+      }
+      const tagged = selector === 'img.s-image' ? tags.find(tag => tag.startsWith('<img') && attr(tag, 'class')?.split(' ').includes('s-image'))
+        : selector.includes('][') ? tags.find(tag => attr(tag, 'data-csa-c-price-to-pay') !== null && attr(tag, 'data-csa-c-strike-through-price') !== null)
+          : byAttr('data-csa-c-price-to-pay');
+      return tagged ? { getAttribute: name => attr(tagged, name) } : null;
+    }
+  };
+}
+global.DOMParser = class {
+  parseFromString(html) {
+    const cards = [...html.matchAll(/(<div\b[^>]*\bdata-asin=["'][^"']+["'][^>]*>)([\s\S]*?)<\/div>/g)].map(match => fixtureCard(match[1], match[2]));
+    return {
+      querySelectorAll: selector => selector.startsWith('div[data-asin]')
+        ? cards.filter(card => !selector.includes('data-component-type') || card.getAttribute('data-component-type') === 's-search-result')
+        : [],
+      querySelector: selector => {
+        const target = selector.match(/page=(\d+)/)?.[1];
+        if (!target) return /s-pagination-next s-pagination-disabled/.test(html);
+        return /<a[^>]*\bs-pagination-next\b/.test(html) || new RegExp('href="[^"]*page=' + target + '(?=[&"])').test(html);
+      }
+    };
+  }
+};
 
 // ---- load the fetch layer: everything up to the OFFSITE line, plus a store stub ----
 const end = src.indexOf('  // Live data can only be read');
@@ -25,7 +71,7 @@ const head = src.slice(src.indexOf('(function () {'), end);
 const delays = [];
 const lib = (setTimeout => eval(head + `
 var store = { brandId: 'TESTBRAND1', lat: '28.61', lon: '77.20', groups: [] };
-return { extract, normalise, price, first, guessBrand, classifyFetchError, pageResult, extractFromSearchHtml, selfTest, toCSV, fetchPage, esc };
+return { extract, normalise, price, first, guessBrand, classifyFetchError, pageResult, extractFromSearchHtml, selfTest, toCSV, fetchPage, esc, jobs: P.jobs, allAisles: P.allAisles, searchJobs: P.searchJobs, store };
 })();`))((fn, ms) => { delays.push(ms); fn(); });
 
 // ---- grab unitOf (+ its UNITS table) from the Filtering section ----
@@ -75,6 +121,9 @@ function renderCards(products) {
   check('string buyingPrice parsed (item 6)', items[5].price === 104, 'got ' + items[5].price);
   check('missing listPrice falls back to mrp = price (item 1)', items[0].mrp === items[0].price);
   check('discount computed from prices when savings missing (item 8)', items[7].disc === Math.round((336 - 106) / 336 * 100), 'got ' + items[7].disc);
+  const zeroSavings = { title: 'Rice', buyingPrice: 10, listPrice: 100, savings: { percentage: 0 } };
+  check('zero savings uses the price-derived discount, but keeps zero when prices match',
+    lib.normalise(zeroSavings, 'Pantry').disc === 90 && lib.normalise({ ...zeroSavings, listPrice: 10 }, 'Pantry').disc === 0);
 
   console.log('== 2. built-in self-test (same function the sidebar button runs) ==');
   const st = lib.selfTest();
@@ -89,12 +138,53 @@ function renderCards(products) {
   console.log('== 4. CSV export + unit price ==');
   const csv = lib.toCSV(items.slice(0, 2));
   check('CSV has header + 2 rows', csv.split('\n').length === 3 && csv.indexOf('"Title","Brand","Category"') === 0);
+  for (const prefix of ['=', '+', '-', '@', ' =']) {
+    const row = lib.toCSV([{ ...items[0], title: prefix + 'test', brand: 'Quoted "brand"', save: -5 }]).split('\n')[1];
+    check('CSV neutralizes ' + JSON.stringify(prefix) + ' in text and preserves numeric cells',
+      row.startsWith(`"'${prefix}test","Quoted ""brand""",`) && row.includes(',"-5",'));
+  }
   check('unit price: 10 kg', JSON.stringify(unitOf('Test Atta 10 kg')) === JSON.stringify({ base: 'kg', qty: 10 }));
   check('unit price: 500 g = 0.5 kg', unitOf('Sugar 500 g').qty === 0.5);
   check('unit price: 1 L', unitOf('Milk 1 L').base === 'L');
 
   console.log('== 5. fetchPage with stubbed fetch: retry, metadata paging, /s fallback ==');
   const kwJob = { kind: 'kw', q: 'diwali', g: { name: 'Snacks (search)' } };
+  const [catJob] = lib.jobs({ groups: ['staples'] });
+  const merchJob = lib.jobs({ groups: ['icecream'] }).find(job => job.merch);
+  const prefix = 'https://www.amazon.in/s?i=amazontez&srs=100147972031&bbn=100147972031';
+  const refiner = '%2Cp_n_pct-off-with-tax%3A27060457031';
+  const suffix = '&almBrandId=PAGEBRAND1&dc&page=2';
+  const cases = [
+    [{ kind: 'top', high: true }, prefix + '&rh=n%3A100147972031' + refiner + '&s=pct-off-with-tax' + suffix],
+    [{ kind: 'top', high: true, price: '0-5000' }, prefix + '&rh=n%3A100147972031' + refiner + '%2Cp_36%3A0-5000&s=pct-off-with-tax' + suffix],
+    [{ kind: 'top', high: true, q: 'sarson saag' }, prefix + '&k=sarson%20saag&rh=n%3A100147972031' + refiner + '&s=pct-off-with-tax' + suffix],
+    [{ kind: 'top', q: 'sarson saag', sort: 'relevanceblender' }, prefix + '&k=sarson%20saag&rh=n%3A100147972031&s=relevanceblender' + suffix],
+    [catJob, 'https://www.amazon.in/tez/browse/category?nodeId=204870009031&brandId=PAGEBRAND1&offset=3'],
+    [merchJob, 'https://www.amazon.in/tez/browse/merch?nodeId=216450600031&brandId=PAGEBRAND1&offset=3']
+  ];
+  const referenceCalls = [];
+  global.location = new URL('https://www.amazon.in/tez/browse/home');
+  global.document.querySelectorAll = () => [{ textContent: '{"almBrandId":"PAGEBRAND1"}' }];
+  global.window.fetch = async (url, options) => { referenceCalls.push([url, options]); return resp({ status: 403 }); };
+  for (const [job] of cases) await lib.fetchPage(job, 2, {}, 3);
+  check('equivalent calls exactly match reference URLs and fetch options with the page Brand ID',
+    JSON.stringify(referenceCalls) === JSON.stringify(cases.map(([, url]) => [url, { credentials: 'include' }])));
+  global.document.querySelectorAll = () => [];
+  const beforeScopedCalls = referenceCalls.length;
+  await lib.fetchPage(cases[0][0], 2, {}, 3);
+  check('page Brand ID is reused from session storage even when no longer in the markup', referenceCalls.at(-1)?.[0] === cases[0][1] && referenceCalls.length === beforeScopedCalls + 1);
+  session.clear();
+  lib.store.brandId = '';
+  const missing = await lib.fetchPage({ kind: 'top' }, 1, {});
+  check('search does not send a request without an Amazon Now Brand ID', missing.length === 0 && /No Brand ID/.test(missing.error) && referenceCalls.length === beforeScopedCalls + 1);
+  lib.store.brandId = 'TESTBRAND1';
+  const iceCreamUrls = [];
+  global.window.fetch = async url => {
+    iceCreamUrls.push(new URL(url).pathname.split('/').pop());
+    return resp({ json: {} });
+  };
+  for (const job of lib.jobs({ groups: ['icecream'] })) await lib.fetchPage(job, 1, { stop: false });
+  check('only the Ice Cream Store job uses merch', iceCreamUrls.join() === 'category,category,category,category,merch');
   // 5a. tez returns the 70-item page, metadata says more pages exist.
   global.window.fetch = async () => resp({ json: fixture });
   let r = await lib.fetchPage(kwJob, 1, { stop: false });
@@ -106,13 +196,14 @@ function renderCards(products) {
     offsets.push(new URL(url).searchParams.get('offset'));
     return nextPages.shift();
   };
-  const scanStore = { depth: 5, favs: [] };
+  const scanStore = { favs: [], list: {} };
   const scanState = { products: new Map(), fetchErrors: new Map(), tab: 'best' };
   const scanJobs = [kwJob];
   const toasts = [];
+  let scanAisles = [];
   const runScan = new Function('P', 'store', 'S', 'OFFSITE', 'render', 'scheduleRender', 'ingest', 'recordPrices', 'save', 'notify', 'toast', 'rq',
     'return async ' + grabFn('scan'))(
-    { jobs: () => scanJobs, fetchPage: lib.fetchPage }, scanStore, scanState,
+    { jobs: () => scanJobs, allAisles: () => scanAisles, searchJobs: lib.searchJobs, pace: async () => {}, fetchPage: lib.fetchPage }, scanStore, scanState,
     false, () => {}, () => {}, products => {
       const before = scanState.products.size;
       for (const p of products) if (!scanState.products.has(p.id)) scanState.products.set(p.id, p);
@@ -120,8 +211,19 @@ function renderCards(products) {
     }, () => {}, () => {}, () => {}, msg => toasts.push(msg), 0);
   await runScan();
   check('browser scan follows cursor across empty pages and stops on hasMoreWidgets=false', offsets.join() === '0,24,31', offsets.join());
+  offsets.length = 0;
+  const fallbackPages = [cursorPage(undefined, true), cursorPage(8, true), cursorPage(undefined, true), cursorPage(undefined, false)];
+  const [categoryJob] = lib.jobs({ groups: ['icecream'] });
+  scanJobs[0] = categoryJob;
+  global.window.fetch = async url => {
+    offsets.push(new URL(url).searchParams.get('offset'));
+    return fallbackPages.shift();
+  };
+  await runScan();
+  check('category scan increments cursorless offsets by one and follows explicit cursors', offsets.join() === '0,1,8,9', offsets.join());
+  scanJobs[0] = kwJob;
   // 5b. tez empty on page 1 -> /s HTML fallback returns cards (sponsored skipped).
-  const html = '<div data-asin="B0FB000001" data-component-type="s-search-result"><h2><a><span>Diwali Diya Set</span></a></h2><span data-csa-c-price-to-pay="99" data-csa-c-strike-through-price="329"></span><img class="s-image" src="https://example.com/d1.jpg"></div>'
+  const html = '<div data-asin="B0FB000001"><h2><a><span>Diwali Diya Set</span></a></h2><span data-csa-c-price-to-pay="99" data-csa-c-strike-through-price="329"></span><img class="s-image" src="https://example.com/d1.jpg"></div>'
     + '<div data-asin="B0FB000002"><h2><a><span>Sponsored Diya</span></a></h2><span class="puis-sponsored-label-text">Sponsored</span><span data-csa-c-price-to-pay="10" data-csa-c-strike-through-price="20"></span></div>'
     + '<div data-asin="B0FB000003"><h2><a><span>Diwali Lights Pack</span></a></h2><span class="a-price"><span class="a-offscreen">₹149</span></span><span class="a-price" data-a-strike><span class="a-offscreen">₹499</span></span></div>';
   global.window.fetch = async url => (String(url).indexOf('/s?i=amazontez') !== -1
@@ -135,11 +237,29 @@ function renderCards(products) {
   check('/s skips ads marked only on the opening tag without dropping organic deals',
     openingTagItems.map(p => p.id).join() === 'B0FB000001,B0FB000003',
     'ASINs: ' + openingTagItems.map(p => p.id).join());
+  const organic = '<div data-asin="B0FB000006" data-component-type="s-search-result"><h2>Scoped Offer</h2><span data-csa-c-price-to-pay="99"></span><span data-csa-c-price-to-pay="9" data-csa-c-strike-through-price="100"></span></div>';
+  const preferred = lib.extractFromSearchHtml(html + organic, 'Test').items;
+  check('/s prefers official result cards and the complete offer element like the reference', preferred.length === 1 && preferred[0].price === 9 && preferred[0].disc === 91);
+  global.window.fetch = async () => ({ ...resp({ ct: 'text/html', text: organic }), url: 'https://www.amazon.in/s?k=mouse' });
+  r = await lib.fetchPage({ kind: 'top' }, 1, {});
+  check('/s rejects an unscoped final response even when it contains valid search cards', r.length === 0 && /outside.*scope/.test(r.error));
+  global.window.fetch = async () => resp({ json: { data: { widgets: [], metadata: { hasMoreWidgets: false }, recommendations: fixture.data.widgets[0].data.products } } });
+  r = await lib.fetchPage(catJob, 1, {});
+  check('category fetch ignores products outside the reference widget list', r.length === 0);
 
   const topUrls = [];
   const nextLink = '<a class="s-pagination-item s-pagination-next" href="?page=2">Next</a>';
   const highDeal = '<div data-asin="B0FB000004"><h2>High Discount Deal</h2><span data-csa-c-price-to-pay="₹20"></span><span class="a-price" data-a-strike><span class="a-offscreen">₹400</span></span></div>';
+  global.window.fetch = async url => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname !== '/s') return resp({ json: { data: { metadata: { hasMoreWidgets: false } } } });
+    return resp({ ct: 'text/html', text: searchParams.get('page') === '1' ? html + nextLink : highDeal });
+  };
+  await runScan();
+  check('keyword aisle fallback follows all advertised search pages', scanState.products.size === 3 && scanState.scanDetails[0].pages === 2);
+  const isRefined = url => new URL(url).searchParams.get('rh')?.includes('p_n_pct-off-with-tax:27060457031');
   global.window.fetch = async (url, options) => {
+    if (isRefined(url)) return resp({ ct: 'text/html', text: '' });
     topUrls.push([new URL(url), options.credentials]);
     return resp({ ct: 'text/html', text: topUrls.length === 1 ? html + nextLink : html + highDeal });
   };
@@ -155,6 +275,7 @@ function renderCards(products) {
 
   topUrls.length = 0;
   global.window.fetch = async url => {
+    if (isRefined(url)) return resp({ ct: 'text/html', text: '' });
     topUrls.push(new URL(url));
     return resp({ ct: 'text/html', text: html + nextLink });
   };
@@ -164,6 +285,7 @@ function renderCards(products) {
   const sponsoredPage = '<div data-asin="B0AD000001"><h2>Sponsored Deal</h2><span class="puis-sponsored-label-text">Sponsored</span><span data-csa-c-price-to-pay="10" data-csa-c-strike-through-price="999"></span></div>';
   topUrls.length = 0;
   global.window.fetch = async url => {
+    if (isRefined(url)) return resp({ ct: 'text/html', text: '' });
     topUrls.push(new URL(url));
     return resp({ ct: 'text/html', text: topUrls.length === 1 ? sponsoredPage + nextLink : highDeal });
   };
@@ -171,6 +293,22 @@ function renderCards(products) {
   check('top scan follows Next past a sponsored-only page',
     topUrls.length === 2 && scanState.products.size === 1 && scanState.products.has('B0FB000004'),
     'pages fetched: ' + topUrls.length);
+
+  const keywordUrls = [];
+  global.window.fetch = async url => {
+    const params = new URL(url).searchParams;
+    const sort = params.get('s');
+    keywordUrls.push([Boolean(isRefined(url)), params.get('k'), params.get('page'), sort]);
+    const htmlPage = isRefined(url) || sort === 'relevanceblender' ? highDeal : params.get('page') === '1' ? highDeal + nextLink : html;
+    return resp({ ct: 'text/html', text: htmlPage });
+  };
+  await runScan('top', 'diwali sweets');
+  check('keyword scan runs the 70%+ refiner, pages the uncapped search, and includes reference relevance results',
+    keywordUrls.map(row => row.join()).sort().join(';') === [
+      'true,diwali sweets,1,pct-off-with-tax', 'false,diwali sweets,1,pct-off-with-tax',
+      'false,diwali sweets,2,pct-off-with-tax', 'false,diwali sweets,1,relevanceblender'
+    ].sort().join(';')
+    && scanState.products.size === 3 && [...scanState.products.values()].sort(byDisc)[0].disc === 95);
   // 5c. 503 twice, then success -> retry with backoff recovers.
   let calls = 0;
   global.window.fetch = async () => { calls++; return calls <= 2 ? resp({ status: 503 }) : resp({ json: fixture }); };
@@ -206,14 +344,23 @@ function renderCards(products) {
   global.window.fetch = async url => jobResponses[new URL(url).searchParams.get('keyword')];
   await runScan();
   const mixedResults = new Function('S', 'store', 'OFFSITE', 'filtered', 'bestView', 'esc', 'refinementUI',
-    grabFn('scanStatus') + '\n' + grabFn('mainView') + '\nreturn mainView();')(
+    grabFn('scanStatus') + '\n' + grabFn('scanDetails') + '\n' + grabFn('mainView') + '\nreturn mainView();')(
     scanState, scanStore, false, () => [], () => 'Deals visible', lib.esc, () => '');
   const [refused, noData] = [403, 204].map(status => lib.classifyFetchError(status, ''));
   check('mixed scan keeps results and lists each fetch problem once, counting repeats', mixedResults.includes('Deals visible')
     && mixedResults.includes('3 categories failed') && mixedResults.includes(refused + ' (×2)')
     && mixedResults.includes(noData) && mixedResults.split(refused).length === 2 && mixedResults.split(noData).length === 2);
 
-  console.log('== 6. numeric limits and scan depth keep the active control in place ==');
+  console.log('== 6. numeric limits keep the active control in place ==');
+  const tgStorage = { tg: { token: 'old-fixture', chat: '123' } };
+  let persistedTg;
+  const tgInit = src.slice(src.indexOf('  // ───────────────────────── Telegram alerts'), src.indexOf('  async function tgSend('));
+  const tgInput = src.slice(src.indexOf("  root.addEventListener('input'"), src.indexOf("  root.addEventListener('change'"));
+  const tgState = new Function('root', 'store', 'P', 'save', tgInit + tgInput + 'return tgReady;')(
+    { addEventListener: (_, handler) => handler({ target: { dataset: { in: 'tgToken' }, value: 'fresh-fixture' } }) },
+    tgStorage, { locInput: () => false }, () => { persistedTg = JSON.stringify(tgStorage); });
+  check('Telegram removes previously stored tokens and uses newly entered tokens only in memory',
+    tgState() && !JSON.stringify(tgStorage).includes('fixture') && !persistedTg?.includes('fixture') && !!persistedTg);
   const handlers = {}, rangeStore = { minDisc: 0, discountBands: [50, 80], tg: { minDisc: 60 } };
   let renders = 0, writes = 0;
   const rangeState = { shown: 120 };
@@ -233,13 +380,13 @@ function renderCards(products) {
       writes === before && (key === 'minDisc' ? rangeStore.minDisc : rangeStore.tg.minDisc) === previous
       && rangeStore.discountBands.join() === '50,80');
   }
-  for (const [key, values] of [['depth', [2, 4]], ['minDisc', [10, 35]], ['maxPrice', [100, 200]]]) {
+  for (const [key, values] of [['minDisc', [10, 35]], ['maxPrice', [100, 200]]]) {
     const before = renders, previous = rangeStore[key];
     for (const value of values) handlers.input({ target: { dataset: { in: key }, value: String(value) } });
     if (key === 'minDisc') check('minDisc keeps the previous filter until commit', renders === before && rangeStore[key] === previous);
     else check(key + ' updates without re-rendering on input', renders === before && rangeStore[key] === values[1]);
     handlers.change({ target: { dataset: { in: key }, value: String(values[1]), validity: { valid: true } } });
-    check(key + ' renders only if it changes deal filters', renders === before + (key === 'depth' ? 0 : 1));
+    check(key + ' renders when it changes deal filters', renders === before + 1);
   }
   check('a valid minDisc commit saves the new minimum and replaces the selected bands',
     rangeStore.minDisc === 35 && !rangeStore.discountBands.length);
@@ -279,6 +426,19 @@ function renderCards(products) {
   filterState.tab = 'all';
   filterSettings.priceBand = 'under50';
   check('out-of-stock results remain excluded by the stock setting', matches() === '');
+  filterState.products = new Map();
+  const ingest = new Function('S', 'store', 'allowed', 'unitOf', src.slice(filterStart, filterEnd)
+    + grabFn('ingest') + '\nreturn ingest;')(filterState, { ...filterSettings, hist: {}, prices: {} }, () => true, unitOf);
+  const shared = { ...compareDeals[0], title: 'Toor dal 500 g', price: 49, cat: 'Staples › Dal' };
+  check('duplicate products count once but remain visible under a second scanned category',
+    ingest([shared]) === 1 && ingest([{ ...shared, cat: 'Featured › Pantry' }]) === 0 && filterState.products.size === 1
+    && (filterState.cat = 'Featured', matches() === 'a')
+    && refinementUI().includes('aria-label="Category"'));
+  filterState.q = 'featured pantry';
+  check('text search matches a duplicate product’s secondary category and aisle', matches() === 'a');
+  filterState.q = '';
+  filterState.cat = '';
+  filterState.products = new Map(compareDeals.map(p => [p.id, p]));
   filterSettings.stockOnly = false;
   check('under ₹50 includes fractional prices below the boundary', matches() === 'e');
 
@@ -294,7 +454,81 @@ function renderCards(products) {
     && !noUnits.includes('<option value="unit"') && filterSettings.sort === 'unit');
 
   const storeCode = src.slice(src.indexOf('  const defaults ='), src.indexOf('  store.groups ='));
+  const migrationCode = src.slice(src.indexOf('  const KEY = P.key;'), src.indexOf('  // ───────────────────────── State'));
+  const loadStore = new Function('P', 'GROUPS', 'localStorage', migrationCode + '\nreturn store;');
+  let prefs = { v: 3, minDisc: 70, groups: ['staples'], favs: ['deal'], list: { deal: 2 },
+    _cache: { deal: { price: 1 } }, prices: { deal: 1 }, hist: { deal: [[1, 1]] }, lastScan: 1 };
+  const storage = { getItem: () => JSON.stringify(prefs), setItem: (_, value) => { prefs = JSON.parse(value); } };
+  const platform = { defaults: { groups: ['staples'] } };
+  const groups = [{ id: 'staples' }];
+  loadStore(platform, groups, storage);
+  check('hosted update clears legacy scan data while retaining filters, favorites and list quantities',
+    prefs.v === 4 && prefs.lastScan === 0 && !prefs._cache && !Object.keys(prefs.prices).length
+    && !Object.keys(prefs.hist).length && prefs.minDisc === 70 && prefs.favs[0] === 'deal' && prefs.list.deal === 2);
+  prefs._cache = { deal: { price: 9 } };
+  prefs.lastScan = 2;
+  const restored = loadStore(platform, groups, storage);
+  check('hosted update does not clear newly scanned data on subsequent loads', restored.lastScan === 2 && restored._cache.deal.price === 9);
   const clickCode = src.slice(src.indexOf("  root.addEventListener('click'"), src.indexOf("  document.addEventListener('keydown'"));
+  scanAisles = lib.allAisles();
+  const { search, category, searchPages, aislePages, pageSize, aisle, asin } = fullScanFixture;
+  const scannedAisles = new Set();
+  const requests = [];
+  global.window.fetch = async url => {
+    const { pathname, searchParams } = new URL(url);
+    requests.push(url);
+    if (pathname === '/s') return resp({ ct: 'text/html', text: search(Number(searchParams.get('page')), isRefined(url)) });
+    const node = searchParams.get('nodeId');
+    scannedAisles.add(node);
+    return resp({ json: category(node, Number(searchParams.get('offset'))) });
+  };
+  await runScan('top');
+  const fullCount = (searchPages + aislePages) * pageSize + 1;
+  check('top scan follows all search variants and every aisle, retaining hundreds of unique products',
+    scannedAisles.size === 98 && scanState.products.size === fullCount
+    && scanState.products.has(asin('S', 999)) && scanState.products.has(asin('C', aislePages * pageSize - 1)),
+    scannedAisles.size + ' aisles, ' + scanState.products.size + ' unique deals');
+  check('top scan requests the reference under-₹50 partition and does not fetch past the terminal search page',
+    requests.filter(url => new URL(url).searchParams.get('rh')?.includes('p_36:0-5000')).length === searchPages
+    && scanState.scanDetails.filter(source => source.job.kind === 'top').every(source => source.pages === searchPages && source.stop === 'No next page'));
+  const diagnostic = new Function('S', 'esc', grabFn('scanDetails') + '\nreturn scanDetails();')(scanState, lib.esc);
+  check('scan details report per-source pages, parsed/kept counts and stop reasons',
+    scanState.scanDetails.find(source => source.job.node === aisle).pages === aislePages
+    && scanState.scanDetails.reduce((sum, source) => sum + source.kept, 0) === fullCount
+    && diagnostic.includes('No next page') && diagnostic.includes('421 kept'));
+  const moreHandlers = {};
+  const grid = new Function('S', 'store', 'root', 'render', 'card', grabFn('dealGrid') + clickCode + '\nreturn dealGrid;')(
+    scanState, scanStore, { addEventListener: (name, fn) => { moreHandlers[name] = fn; } }, () => {}, renderCard);
+  const fullDeals = [...scanState.products.values()];
+  let markup = grid(fullDeals, 'grid');
+  for (let batch = 1; batch < Math.ceil(fullCount / 60) && markup.includes('data-act="more"'); batch++) {
+    moreHandlers.click({ target: { closest: () => ({ dataset: { act: 'more' } }) } });
+    markup = grid(fullDeals, 'grid');
+  }
+  check('Show more can render all 421 retained products without a display ceiling',
+    (markup.match(/<article class="card\b/g) || []).length === fullCount && !markup.includes('data-act="more"'));
+  const shoppingListClicks = {};
+  const opened = [];
+  const cachedURL = 'https://www.amazon.in/dp/B0CACHE001';
+  const liveURL = 'https://www.amazon.in/dp/B0LIVE0001';
+  const listState = { products: new Map() };
+  const listPrefs = { list: { cached: 1 }, _cache: { cached: { url: cachedURL } } };
+  new Function('S', 'store', 'root', 'window', grabFn('listProduct') + clickCode)(
+    listState, listPrefs,
+    { addEventListener: (name, fn) => { shoppingListClicks[name] = fn; } }, { open: url => opened.push(url) });
+  shoppingListClicks.click({ target: { closest: () => ({ dataset: { act: 'openlinks' } }) } });
+  check('Open all resolves a cached shopping-list product with no current scan', opened.join() === cachedURL);
+  opened.length = 0;
+  listState.products.set('live', { url: liveURL });
+  listPrefs.list.live = 1;
+  shoppingListClicks.click({ target: { closest: () => ({ dataset: { act: 'openlinks' } }) } });
+  check('Open all attempts live results before cached-only links', opened.join() === [liveURL, cachedURL].join(), opened.join());
+  const listStore = { list: { cached: 2 }, _cache: { cached: { price: 99 } }, hist: {}, prices: {} };
+  const scanProducts = [ ['cached', { id: 'cached', price: 25 }], ['unsaved', { id: 'unsaved', price: 50 }] ];
+  new Function('S', 'store', grabFn('recordPrices') + '\nrecordPrices();')(
+    { products: new Map(scanProducts) }, listStore);
+  check('recordPrices refreshes the saved-list cache for reload without caching unsaved products',
+    listStore._cache.cached.price === 25 && listStore._cache.unsaved === undefined && listStore.list.cached === 2);
   const pricePanel = new Function('S', 'P', 'KEY', 'localStorage', 'root', 'render', '$inr',
     storeCode + src.slice(filterStart, filterEnd) + eventCode + clickCode + '\nreturn filtered;');
   let savedSettings = JSON.stringify({ minDisc: 0, maxPrice: 75 });
@@ -352,6 +586,15 @@ function renderCards(products) {
   const hdCards = renderCards(hdVisible);
   const firstCard = hdCards.split('<article')[1] || '';
   check('first rendered card is the 95% off item', firstCard.indexOf('95% <small>OFF</small>') !== -1 && firstCard.indexOf('High Discount Number MRP Dal 1 kg') !== -1);
+  const fabEvents = {};
+  let shows = 0;
+  const fabCode = src.slice(src.indexOf('  const fabBtn ='), src.indexOf("  fabRoot.querySelector('.x')"));
+  new Function('fabRoot', 'api', fabCode)(
+    { querySelector: () => ({ addEventListener: (name, fn) => { fabEvents[name] = fn; } }) },
+    { show: () => { shows++; } });
+  fabEvents.click?.({ detail: 1 });
+  fabEvents.click?.({ detail: 0 });
+  check('Deals button handles a keyboard click without repeating pointer activation', shows === 1);
 
   console.log('\n' + (fail ? 'FAIL: ' + fail + ' check(s) failed, ' + pass + ' passed' : 'PASS: all ' + pass + ' checks passed (70 items -> 70 cards)'));
   process.exit(fail ? 1 : 0);
