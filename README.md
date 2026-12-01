@@ -52,11 +52,11 @@ The browser tool already had what a plain deal list doesn't, and v2 keeps all of
 
 ## Use
 
-Open the tool on Amazon Now and click **Fetch top discounts** to search across the store. **Best deals** ranks fetched products by percentage off, highest first. For a focused scan, click **Scan categories** on the start screen or in **Tools**, then pick the categories to check. Items are deduped across pages and categories. Press **Self-test** in Tools to check the parser without scanning.
+Open the tool on Amazon Now, choose discount bands, price bands, and a sort order, then press **Scan**. **Top discounts** searches across the store; **Deep scan** checks only the categories you select. Choose all categories to sweep all 98 aisles. Results appear as pages arrive. **Edit filters** opens the scan setup again, with your saved choices. Press **Self-test** in Tools to check the parser without scanning.
 
-Select any combination of discount bands, price bands, and available categories above the cards. A deal can match any choice within each filter, but must match all active filters. **Reset filters** clears refinements. In **All deals**, choose a unit and sort by **Unit price** to compare packs on the same basis. Open **Tools** for custom limits and exports.
+The default minimum is **50% off** and the default sort is **Highest discount**. Change or combine bands above the cards; a deal matches any band within each active filter, but must match all active filters. **Reset filters** clears refinements. Every tab offers sorting by discount, savings, price, or unit price. Choose a unit to compare packs on the same basis. Open **Tools** for custom limits and exports.
 
-Keyboard shortcuts: `/` search, `S` fetch top discounts or stop, `Esc` close.
+Keyboard shortcuts: `/` search, `S` open Top discounts setup or stop a scan, `Esc` close.
 
 ## Telegram alerts (browser)
 
@@ -141,7 +141,7 @@ Run `sudo systemctl daemon-reload && sudo systemctl enable --now amazon-now-bot`
 
 ## How it gets data
 
-**Fetch top discounts** pages through Amazon Now's store-scoped `/s?i=amazontez` search with `s=pct-off-with-tax`. It requests up to 15 pages, stops at the last or a repeated page, and sorts the parsed products locally. **Scan categories** still uses the `tez/browse` JSON endpoints (`category` / `merch` / `searchByKeyword`) with your Brand ID and session, and falls back to HTML search when a keyword returns empty JSON. Requests retry with backoff on HTTP 429/503.
+**Top discounts** uses Amazon Now's discount-sorted search with the supported discount and price refinements. In addition to stopping at the last or a repeated page, each sorted search stops when a nonempty page is entirely below the scan's minimum discount. **Deep scan** uses the `tez/browse` category and merch endpoints, where price and discount filters apply locally. Scans run up to four requests in parallel and retain retry backoff for HTTP 429/503.
 
 ## Troubleshooting
 
