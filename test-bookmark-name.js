@@ -32,3 +32,34 @@ for (const f of ['src/index.tpl.html', 'index.html']) {
 }
 if (fail) process.exit(1);
 console.log('PASS: bookmark name is per-store in template and built page');
+
+async function checkInstaller() {
+  const assert = require('node:assert/strict');
+  const vm = require('node:vm');
+  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  const loader = fs.readFileSync(path.join(__dirname, 'dist/loader.txt'), 'utf8');
+  const offline = fs.readFileSync(path.join(__dirname, 'dist/bookmarklet.txt'), 'utf8');
+  const hrefs = [...html.matchAll(/\bhref="(javascript:[^"]+)"/g)].map(([, href]) => href.replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+  assert.deepEqual(hrefs, [loader], 'only the current loader should be installed from a link');
+  assert.ok(!html.includes(offline.slice(0, 100)), 'do not embed the offline bundle in the page');
+  assert.match(html, /<details><summary>Offline copy \(does not auto-update\)<\/summary><a href="dist\/bookmarklet\.txt"/);
+  assert.ok(html.includes('Saved an older bookmark? Replace it once with this one; after that it updates itself.'));
+
+  const copied = [];
+  const nodes = {
+    bm: { getAttribute: () => hrefs[0], addEventListener() {} },
+    code: {}, copym: {}, copy: {}, copyloader: { querySelector: () => null },
+    toast: { classList: { add() {} } }, theme: {}
+  };
+  vm.runInNewContext(html.match(/<script>\s*(\(function\(\)\{[\s\S]*?)<\/script>/)[1], {
+    document: { getElementById: id => nodes[id], querySelectorAll: () => [], documentElement: { setAttribute() {} } },
+    navigator: { clipboard: { writeText: async text => { copied.push(text); } } },
+    localStorage: { getItem: () => 'light' },
+    setTimeout() {}, clearTimeout() {}
+  });
+  assert.equal(nodes.code.value, loader);
+  for (const id of ['copym', 'copy', 'copyloader']) await nodes[id].onclick({ currentTarget: nodes[id] });
+  assert.deepEqual(copied, [loader, loader, loader]);
+  console.log('PASS: all installer copy controls and the desktop link use the auto-updating loader; offline copy is collapsed');
+}
+checkInstaller().catch(error => { console.error(error); process.exitCode = 1; });

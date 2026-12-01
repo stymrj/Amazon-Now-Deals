@@ -42,10 +42,12 @@
 | Option | Open | What to do |
 | --- | --- | --- |
 | **Desktop bookmarklet** | [Installer](https://satyamraj.in/Amazon-Now-Deals/#install) · [Copyable loader](https://satyamraj.in/Amazon-Now-Deals/dist/loader.txt) | Drag **Amazon Now Deals** onto your bookmarks bar. It loads the latest published version each time. |
-| **Mobile loader** | [Installer](https://satyamraj.in/Amazon-Now-Deals/#install) · [Copyable loader](https://satyamraj.in/Amazon-Now-Deals/dist/loader.txt) | Tap **Copy mobile loader**, then paste it into a bookmark’s **URL** field. |
+| **Mobile bookmarklet** | [Installer](https://satyamraj.in/Amazon-Now-Deals/#install) · [Copyable loader](https://satyamraj.in/Amazon-Now-Deals/dist/loader.txt) | Tap **Copy auto-updating bookmark**, then paste it into a bookmark’s **URL** field. |
 | **Userscript** | [Install userscript](https://satyamraj.in/Amazon-Now-Deals/dist/amazon-now-deals.user.js) | Open with Tampermonkey or Violentmonkey and confirm installation. |
 
 [Watch the installation walkthrough (MP4)](https://satyamraj.in/PriceDrop-Hunter/media/install-demo.mp4).
+
+**Saved an older bookmark?** Replace it once with the auto-updating bookmark. Open **Offline copy (does not auto-update)** on the installer only if you need the self-contained fallback.
 
 ## Quick start
 
