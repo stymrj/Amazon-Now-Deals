@@ -792,7 +792,7 @@
   const CSS = `
 :host{all:initial}
 *{box-sizing:border-box;margin:0}
-.app{--bg:#f4f7f4;--sf:#fff;--sf2:#edf2ee;--tx:#162921;--mt:#476256;--bd:#d6e2d9;--pr:#076744;--pr2:#054d34;--ac:#ffd814;--on:#fff;--hd:#fff;--ok:#076744;--hot:#a1263f;--sel:#e2f3e8;--wash:#e7f2ec;--im:#f0f5ef;--hero:#e7f2e8;--shadow:0 8px 26px #1734290c;--gutter:clamp(16px,3vw,44px);
+.app{--bg:#f4f7f4;--sf:#fff;--sf2:#edf2ee;--tx:#162921;--mt:#476256;--bd:#d6e2d9;--pr:#076744;--pr2:#054d34;--ac:#232f3e;--on:#fff;--hd:#fff;--ok:#076744;--hot:#a1263f;--sel:#e2f3e8;--wash:#e7f2ec;--im:#f0f5ef;--hero:#e7f2e8;--shadow:0 8px 26px #1734290c;--gutter:clamp(16px,3vw,44px);
  position:absolute;inset:0;overflow:hidden;background:var(--bg);color:var(--tx);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;display:flex;flex-direction:column;-webkit-font-smoothing:antialiased}
 .app.dark{color-scheme:dark;--bg:#101b18;--sf:#182721;--sf2:#24362e;--tx:#ecf5ef;--mt:#b0c8ba;--bd:#365146;--pr:#a4e4bd;--pr2:#cef3da;--ac:#146d4a;--hd:#17261f;--ok:#a4e4bd;--hot:#ff9bac;--sel:#224434;--wash:#203e31;--im:#22372e;--hero:#203b30;--shadow:0 8px 26px #0003}
 button,input,select{font:inherit;color:inherit}
@@ -1045,6 +1045,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
  *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
 }
 /* store skin */
+.dc{color:var(--on)}
 .app{--bg:#eaeded;--sf:#fff;--sf2:#f3f3f3;--tx:#0f1111;--mt:#565959;--bd:#d5d9d9;--pr:#007185;--pr2:#005a6a;--ac:#ffd814;--on:#0f1111;--ok:#067d62;--hot:#cc0c39;--sel:#e6f4f6;--wash:#f0f8f9;--im:#fff;--hero:#e6f4f6;--hbg:#232f3e;--htx:#fff;--hmt:#cfd6dd;--hib:rgba(255,255,255,.16);--mk:#ff9900;--mkt:#232f3e;--hsb:#ff9900;--hsbt:#0f1111}
 .app.dark{--bg:#0f1419;--sf:#192028;--sf2:#232c36;--tx:#eef1f3;--mt:#aab4bd;--bd:#36414d;--pr:#4fc3d9;--pr2:#8adbe9;--ac:#ffd814;--on:#0f1111;--ok:#5fd0b0;--hot:#ff7a93;--sel:#1c3540;--wash:#1a2e36;--im:#1e2730;--hero:#1c3540;--hbg:#131921}
 header{background:var(--hbg);color:var(--htx);border-bottom:0;box-shadow:0 2px 8px rgba(0,0,0,.14)}header .logo small,header .flag{color:var(--hmt)}header .flag{background:var(--hib)}header .logo .mk{background:var(--mk);color:var(--mkt)}header .ib,header .hb{background:var(--hib);color:var(--htx);border-color:transparent}header .ib:hover,header .hb:hover{background:var(--hib);filter:brightness(1.15)}header .search input{background:#fff;color:#111;border-color:transparent}header .search input:focus{background:#fff;border-color:var(--hsb)}header .sb{background:var(--hsb);color:var(--hsbt)}header .dot{box-shadow:none}
