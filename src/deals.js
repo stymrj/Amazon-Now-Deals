@@ -58,7 +58,7 @@
   ];
   function pageResult(items, more, error) { items.more = more; if (error) items.error = error; return items; }
   function classifyFetchError(status, ct) {
-    if (status === 503) return 'Amazon returned a 503 / rush-hour error page instead of search results. Wait a few minutes and retry from a normal browser tab.';
+    if (status === 503) return 'Amazon returned HTTP 503 instead of deals. Open Amazon Now normally and check that your session and delivery address work before retrying.';
     if (status === 429) return 'Amazon rate-limited the scan (HTTP 429). Wait a few minutes and retry.';
     if (status === 401 || status === 403) return 'Amazon refused the session (HTTP ' + status + '). Sign in to amazon.in again, then retry.';
     if (status === 204) return 'Amazon returned no data (HTTP 204). Sign in and set your Amazon Now address first.';
@@ -108,6 +108,7 @@
   }
   async function fetchPage(job, page, ctl, offset = (page - 1) * 10) {
     const bid = brandId();
+    if (job.kind === 'top') return fetchSearchPage(job, page, ctl, bid);
     if (!bid) {
       return pageResult([], false, 'No Brand ID found. Open amazon.in/tez/browse/home so your Amazon Now address and brand ID are set, then scan again.');
     }
@@ -151,6 +152,27 @@
     }
     return pageResult([], false, 'Could not read deal data from Amazon. Check your connection and try again.');
   }
+  async function fetchSearchPage(job, page, ctl, bid) {
+    const node = '100147972031';
+    const params = new URLSearchParams({ i: 'amazontez', srs: node, bbn: node, rh: 'n:' + node, s: 'pct-off-with-tax', dc: '', page });
+    if (bid) params.set('almBrandId', bid);
+    for (let a = 0; a < 4 && !ctl.stop; a++) {
+      try {
+        const r = await W.fetch('https://www.amazon.in/s?' + params, { credentials: 'include' });
+        if (a < 3 && (r.status === 429 || r.status >= 500)) {
+          await sleep((r.status === 429 || r.status === 503 ? 4000 : 2000) * (a + 1));
+          continue;
+        }
+        if (!r.ok || r.status === 204) return pageResult([], false, classifyFetchError(r.status, ''));
+        const html = await r.text();
+        const { items, error } = extractFromSearchHtml(html, job.name);
+        const desktopNext = /<a\b(?=[^>]*class="[^"]*\bs-pagination-next\b)(?![^>]*(?:s-pagination-disabled|aria-disabled="true"))[^>]*>/i;
+        const mobileNext = /<li\b(?=[^>]*class="[^"]*\ba-last\b)(?![^>]*a-disabled)[^>]*>\s*<a\b/i;
+        return pageResult(items, !error && (desktopNext.test(html) || mobileNext.test(html)), error);
+      } catch (e) { if (a < 3) await sleep(700 * (a + 1)); }
+    }
+    return pageResult([], false, 'Could not read deal data from Amazon. Check your connection and try again.');
+  }
   const P = {
     key: 'anr_v1', hostRe: /(^|\.)amazon\.in$/,
     defaults: { groups: ['staples', 'grocery', 'snacks'], brandId: '', depth: 2 },
@@ -181,21 +203,23 @@
     const dec = t => String(t || '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
     const num = t => { if (t == null) return 0; const m = String(t).replace(/,/g, '').match(/\d+(\.\d+)?/); return m ? +m[0] : 0; };
     const out = [], seen = new Set();
-    const parts = String(html || '').split(/<div[^>]*\bdata-asin="([A-Za-z0-9]{10})"/);
+    const source = String(html || '');
+    const parts = source.split(/<div\b[^>]*\bdata-asin="([A-Za-z0-9]{10})"[^>]*>/);
     for (let i = 1; i < parts.length; i += 2) {
       const asin = parts[i], seg = parts[i + 1] || '';
       if (seen.has(asin)) continue;
-      seen.add(asin);
       if (/puis-sponsored-label-text|sp-sponsored-result/.test(seg.slice(0, 6000))) continue;
-      const tm = seg.match(/<h2[^>]*>[\s\S]{0,600}?<span[^>]*>([^<]{2,200})<\/span>/);
-      const title = tm ? dec(tm[1]) : '';
+      const tm = seg.match(/<h2\b[^>]*>([\s\S]{1,1200}?)<\/h2>/i);
+      const title = tm ? dec(tm[1].replace(/<[^>]*>/g, '')) : '';
       if (!title) continue;
-      let sell = num((seg.match(/data-csa-c-price-to-pay="([\d,]+(?:\.\d+)?)"/) || [])[1]);
-      let mrp = num((seg.match(/data-csa-c-strike-through-price="([\d,]+(?:\.\d+)?)"/) || [])[1]);
+      let sell = num((seg.match(/data-csa-c-price-to-pay="([^"]+)"/) || [])[1]);
+      let mrp = num((seg.match(/data-csa-c-strike-through-price="([^"]+)"/) || [])[1]);
+      const sm = seg.match(/data-a-strike[\s\S]{0,500}?<span class="a-offscreen">([^<]+)<\/span>/);
+      if (!mrp && sm) mrp = num(sm[1]);
       if (!sell) {
         const off = [...seg.matchAll(/<span class="a-offscreen">[^<]*?([\d,]+(?:\.\d+)?)[^<]*<\/span>/g)].map(m => num(m[1])).filter(n => n > 0);
         if (off.length) sell = off[0];
-        if (!mrp) { const sm = seg.match(/data-a-strike[\s\S]{0,500}?<span class="a-offscreen">[^<]*?([\d,]+(?:\.\d+)?)[^<]*<\/span>/); if (sm) mrp = num(sm[1]); else if (off.length > 1) mrp = off[1]; }
+        if (!mrp && off.length > 1) mrp = off[1];
       }
       if (!sell) continue;
       if (!mrp || mrp < sell) mrp = sell;
@@ -203,6 +227,7 @@
       if (!disc) { const dm = seg.match(/\((\d+)%\s*off\)/i); if (dm) disc = parseInt(dm[1], 10); }
       const im = seg.match(/<img[^>]*class="[^"]*s-image[^"]*"[^>]*src="([^"]+)"/) || seg.match(/<img[^>]+src="([^"]+)"/);
       const img = im ? im[1] : '';
+      seen.add(asin);
       out.push({ id: asin, title, brand: guessBrand(title), price: sell, mrp, disc, save: mrp - sell, img, url: 'https://www.amazon.in/dp/' + asin, inStock: true, cat });
     }
     return { items: out, error: null };
@@ -243,7 +268,7 @@
 
   const KEY = P.key;
   const defaults = Object.assign({
-    theme: 'auto', view: 'grid', sort: 'disc', minDisc: 30, maxPrice: 0, priceBand: '', depth: 3,
+    theme: 'auto', view: 'grid', sort: 'disc', minDisc: 30, discountBands: [], maxPrice: 0, priceBand: '', depth: 3,
     stockOnly: true, favs: [], hidden: [], list: {}, prices: {}, lastScan: 0
   }, P.defaults);
   let store;
@@ -260,20 +285,24 @@
     q: '', brand: '', cat: '', unitBase: '', preset: '', pick: false, tgm: false, favOnly: false, newOnly: false, shown: 60, tab: 'best', panel: false, startedAt: 0, fetched: 0, fetchErrors: new Map(), tried: false };
 
   // ───────────────────────── Scanner ─────────────────────────
-  async function scan() {
+  async function scan(mode) {
     if (S.scanning) return;
     if (OFFSITE) { toast('Open ' + PLATFORM + ' to fetch live deals.'); return; }
     if (typeof captureUI === 'function') { autoScroll(); return; }
-    const jobs = P.jobs(store);
+    const top = mode === 'top';
+    const jobs = top ? [{ kind: 'top', name: 'Amazon Now' }] : P.jobs(store);
     if (!jobs.length) { toast('Pick at least one category'); return; }
     S.scanning = true; S.ctl = { stop: false }; S.done = 0; S.errors = 0; S.fetched = 0; S.fetchErrors.clear(); S.total = jobs.length; S.startedAt = Date.now();
-    S.products.clear(); S.shown = 60; render();
+    S.products.clear(); S.shown = 60; S.scanMode = mode;
+    if (top) { S.tab = 'best'; S.cat = ''; S.pick = false; }
+    render();
     const ctl = S.ctl, queue = jobs.slice();
     const runJob = async job => {
       try {
         let offset = 0;
-        for (let page = 1; page <= store.depth && !ctl.stop; page++) {
+        for (let page = 1; page <= (top ? 15 : store.depth) && !ctl.stop; page++) {
           const items = await P.fetchPage(job, page, ctl, offset);
+          if (ctl.stop) break;
           S.fetched += items.length;
           if (items.error) {
             S.errors++;
@@ -282,7 +311,7 @@
           const fresh = ingest(items);
           scheduleRender();
           // Stop on the last page, or when a page adds nothing and does not promise more.
-          if (items.more === false || (!fresh && items.more !== true)) break;
+          if (items.more === false || (!fresh && (top || items.more !== true))) break;
           offset = items.nextOffset ?? offset + 10;
         }
       } catch (e) { if (!ctl.stop) S.errors++; }
@@ -318,6 +347,11 @@
     return p.unit.qty < 1 ? r1(per / 10) + ' per 100' + (p.unit.base === 'kg' ? ' g' : ' ml') : r1(per) + ' per ' + p.unit.base;
   }
   const DISCOUNT_TIERS = [0, 30, 50, 60, 70, 80];
+  const selected = value => [].concat(value || []);
+  const toggle = (value, id) => {
+    const ids = selected(value);
+    return id === '' ? [] : ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id];
+  };
   const PRICE_BANDS = {
     under50: ['Under ₹50', 0, 50],
     under100: ['₹50–99', 50, 100],
@@ -369,17 +403,20 @@
   function filtered() {
     const q = S.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const fav = new Set(store.favs), hid = new Set(store.hidden);
-    const band = PRICE_BANDS[store.priceBand];
+    const discounts = selected(store.discountBands);
+    const prices = selected(store.priceBand).map(id => PRICE_BANDS[id]).filter(Boolean);
+    const categories = selected(S.cat);
     const out = [];
     S.products.forEach(p => {
       if (hid.has(p.id)) return;
       if (store.stockOnly && !p.inStock) return;
       if (p.disc < store.minDisc) return;
+      if (discounts.length && !discounts.some(lo => p.disc >= lo && p.disc < (DISCOUNT_TIERS[DISCOUNT_TIERS.indexOf(lo) + 1] ?? 101))) return;
       if (store.maxPrice && p.price > store.maxPrice) return;
-      if (band && (p.price < band[1] || p.price >= band[2])) return;
+      if (prices.length && !prices.some(([, lo, hi]) => p.price >= lo && p.price < hi)) return;
       if (S.unitBase && p.unit?.base !== S.unitBase) return;
       if (S.brand && p.brand !== S.brand) return;
-      if (S.cat && categoryOf(p) !== S.cat) return;
+      if (categories.length && !categories.includes(categoryOf(p))) return;
       if ((S.favOnly || S.tab === 'saved') && !fav.has(p.id)) return;
       if (S.newOnly && !p.isNew && !p.was) return;
       if (S.preset && !PRESETS[S.preset][1](p)) return;
@@ -426,7 +463,7 @@
   const CSS = `
 :host{all:initial}
 *{box-sizing:border-box;margin:0}
-.app{--bg:#f4f6f8;--sf:#fff;--sf2:#edf1f5;--tx:#142028;--mt:#546473;--bd:#dce4eb;--pr:#1a5eb5;--pr2:#16498b;--ac:#06734a;--on:#fff;--hd:#fff;--ok:#06734a;--hot:#b42437;--sel:#e8f1ff;--wash:#ebf7ef;--im:#f8faf9;
+.app{--bg:#f6f8f7;--sf:#fff;--sf2:#edf2ef;--tx:#14251e;--mt:#52655b;--bd:#dce6df;--pr:#046b42;--pr2:#045536;--ac:#058552;--on:#fff;--hd:#fff;--ok:#046b42;--hot:#b42437;--sel:#e8f6ee;--wash:#ebf7ef;--im:#f8faf9;
  position:absolute;inset:0;background:var(--bg);color:var(--tx);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;display:flex;flex-direction:column;-webkit-font-smoothing:antialiased}
 .app.dark{--bg:#10171d;--sf:#182229;--sf2:#223039;--tx:#eaf0f4;--mt:#a8b7c4;--bd:#35434d;--pr:#a4cbff;--pr2:#c3ddff;--ac:#087448;--hd:#182229;--ok:#80d6ac;--hot:#ff9ba6;--sel:#203952;--wash:#173b2d;--im:#e7ebea}
 button,input,select{font:inherit;color:inherit}
@@ -464,7 +501,7 @@ aside.open{visibility:visible;transform:none}
 aside h4{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.07em;margin-bottom:12px}
 aside h4 .i{color:var(--pr)}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
-.chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--bd);background:var(--sf);border-radius:7px;padding:5px 10px;font-size:12px;font-weight:650;white-space:nowrap}
+.chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--bd);background:var(--sf);border-radius:99px;padding:5px 10px;font-size:12px;font-weight:650;white-space:nowrap}
 .chip:hover{border-color:var(--pr)}
 .chip.on{background:var(--sel);border-color:var(--pr);color:var(--pr)}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -472,7 +509,6 @@ aside h4 .i{color:var(--pr)}
 .fld{width:100%;height:38px;padding:0 12px;border:1px solid var(--bd);border-radius:10px;background:var(--bg);outline:0;font-weight:600}
 .fld:focus,select:focus{border-color:var(--pr)}
 .stack{display:flex;flex-direction:column;gap:8px}
-input[type=range]{width:100%;accent-color:var(--pr);margin-top:4px}
 input[type=checkbox]{accent-color:var(--pr);width:16px;height:16px}
 .sw{display:flex;gap:10px;align-items:center;cursor:pointer;font-weight:500}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--ac);color:var(--on);border-radius:8px;height:44px;font-weight:750;font-size:14px;width:100%}
@@ -495,23 +531,25 @@ main{flex:1;overflow:auto;padding:22px clamp(14px,3vw,42px) 48px;min-width:0}
 .refine .label{font-size:11px;color:var(--mt);font-weight:750;letter-spacing:.035em;text-transform:uppercase}
 .refinerow{display:flex;flex-wrap:wrap;align-items:center;column-gap:18px;row-gap:10px}
 .facet{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}
-.categoryrow{min-width:0;padding:0 0 9px;border-bottom:1px solid var(--bd)}
-.categoryrow .chips{flex:1;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding:3px}
+.facetmenu{position:relative}
+.facetmenu summary{cursor:pointer;list-style:none}
+.facetmenu summary::-webkit-details-marker{display:none}
+.facetmenu summary::after{content:"⌄";font-size:14px}
+.facetmenu .options{position:absolute;top:calc(100% + 6px);left:0;z-index:3;width:min(224px,75vw);max-height:240px;overflow:auto;padding:9px;background:var(--sf);border:1px solid var(--bd);border-radius:12px;box-shadow:0 8px 24px #0002}
 .facet select,.facet .chip{height:32px}
 select{border:1px solid var(--bd);border-radius:7px;background:var(--sf);padding:0 8px;font-size:12px;font-weight:600;max-width:175px}
 .refine .reset{color:var(--pr);font-size:12px;font-weight:750;margin-left:auto}
 .reset:hover{text-decoration:underline}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:10px}
 .grid.list{grid-template-columns:1fr;gap:10px}
 .card{background:var(--sf);border:1px solid var(--bd);border-radius:9px;overflow:hidden;display:flex;flex-direction:column;position:relative;transition:transform .15s,box-shadow .15s}
 .card:hover{transform:translateY(-2px);box-shadow:0 5px 14px rgba(16,18,24,.10)}
 .card.oos .im,.card.oos .inf{opacity:.5}
 .list .card{flex-direction:row}.list .card:hover{transform:none}
 .list .im{width:110px;height:110px;flex:none;aspect-ratio:auto}
-.im{height:136px;background:var(--im);color:#546473;position:relative;display:grid;place-items:center;padding:8px}
+.im{height:116px;background:var(--im);color:#546473;position:relative;display:grid;place-items:center;padding:8px}
 .im img{width:100%;height:100%;min-height:0;object-fit:contain}
-.dc{position:absolute;left:8px;top:8px;display:grid;justify-items:center;line-height:1.05;background:#06734a;color:#fff;border-radius:5px;font-size:13px;font-weight:800;padding:5px 7px}
-.dc.hot{background:#075838}
+.dc{position:absolute;left:8px;top:8px;display:grid;justify-items:center;line-height:1.05;background:#058552;color:#fff;border-radius:5px;font-size:13px;font-weight:800;padding:5px 7px}
 .dc small{font-size:9px;font-weight:700;letter-spacing:.08em}
 .tg{display:inline-flex;align-items:center;gap:3px;background:var(--sel);color:var(--pr);border-radius:4px;font-size:10px;font-weight:800;white-space:nowrap;padding:2px 5px}
 .fv{position:absolute;top:8px;right:8px;width:30px;height:30px;border-radius:7px;background:var(--sf);color:var(--mt);display:grid;place-items:center;border:1px solid var(--bd)}
@@ -567,6 +605,10 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
 .mini em{font-style:normal;font-weight:700;font-size:11.5px}.mini .dn{color:var(--ok)}.mini .upx{color:var(--hot)}.mini .eq{color:var(--mt)}
 .check{max-width:520px;margin:40px auto;background:var(--sf);border:1px solid var(--bd);border-radius:20px;padding:24px}
 .check h3{font-size:19px;font-weight:800;margin-bottom:14px;letter-spacing:-.3px}
+.scan-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.scan-actions .btn{width:auto;padding:0 14px;height:40px}
+.scan-help{margin-top:16px;color:var(--mt);font-size:12px}
+.scan-help summary{cursor:pointer;padding:5px 0}
 .ck{display:flex;gap:12px;padding:10px 0;border-top:1px solid var(--bd)}
 .ck>span{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;flex:none}
 .ck.ok>span{background:color-mix(in srgb,var(--ok) 16%,var(--sf));color:var(--ok)}
@@ -582,8 +624,6 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
 .sh{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:12px}
 .sh h3{font-size:18px;font-weight:800;letter-spacing:-.3px}
 .sh span{color:var(--mt);font-size:12.5px;font-weight:600}
-.more{display:inline-flex;align-items:center;gap:5px;color:var(--pr);font-weight:800;font-size:13px;white-space:nowrap}
-.hs{display:grid;grid-auto-flow:column;grid-auto-columns:196px;gap:12px;overflow-x:auto;padding-bottom:6px;scrollbar-width:thin}
 .mob{display:none}
 .picker{position:absolute;z-index:7;left:50%;top:50%;transform:translate(-50%,-50%);width:min(580px,calc(100% - 24px));max-height:calc(100% - 40px);display:flex;flex-direction:column;background:var(--sf);border-radius:20px;box-shadow:0 24px 70px rgba(0,0,0,.3);overflow:hidden;animation:fade .15s}
 .ph{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 20px;border-bottom:1px solid var(--bd)}
@@ -614,9 +654,9 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
  .search{order:9;flex-basis:100%;max-width:none;min-width:0}.search input{height:40px}
  main{padding:14px 12px 40px}
  .refine{padding:8px 10px;gap:8px}.refinerow{gap:8px 12px}.facet{gap:4px 6px}.facet .chip{padding:4px 7px}.facet .label{font-size:10px}.facet select{max-width:142px}
+ .facetmenu .options{position:static;margin-top:4px;max-width:100%;box-shadow:none}
  .grid{grid-template-columns:repeat(auto-fill,minmax(min(152px,46%),1fr));gap:8px}
  .tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}.tabs button{flex:0 0 auto;height:35px;padding:0 10px}.live{flex:0 0 auto}
- .hs{grid-auto-columns:46%;gap:10px;margin:0 -12px;padding:0 12px 6px;scrollbar-width:none}.hs::-webkit-scrollbar{display:none}
  .sh h3{font-size:16px}.sec{margin-bottom:22px}
  .card:hover{transform:none;box-shadow:none}.im{height:106px}
  .inf{padding:8px}.ti{font-size:12px}.pr b{font-size:16px}.pr s{font-size:11px}
@@ -636,8 +676,8 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
   function scanUI() {
     return `<div><h4>${ic('scan', 15)}Scan</h4>
   ${P.locUI(store, esc)}
-  <p class="note" style="margin-top:6px">Each scan asks which categories to check. Last time: ${store.groups.length} of ${GROUPS.length}.</p></div>
- ${S.scanning ? `<button class="btn stop" data-act="stop">${ic('stop')}Stop scan</button>` : `<button class="btn" data-act="scan">${ic('scan')}Choose & scan</button>`}`;
+  <p class="note" style="margin-top:6px">Category scans check the aisles you choose.</p></div>
+ ${S.scanning ? `<button class="btn stop" data-act="stop">${ic('stop')}Stop scan</button>` : `<button class="btn" data-act="scan">${ic('scan')}Scan categories</button>`}`;
   }
   // Asked before every scan: which categories, and how deep.
   function pickerUI() {
@@ -646,7 +686,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
  <div class="ph"><div><b>What should Hunter scan?</b><small>${esc(PLATFORM)} · pick one or more categories</small></div><button class="ib soft" data-act="pclose" title="Close">${ic('x')}</button></div>
  <div class="pb"><div class="chips">${GROUPS.map(groupChip).join('')}</div>
   <div class="row" style="margin-top:12px;justify-content:flex-start;gap:6px"><button class="chip" data-act="all">Select all</button><button class="chip" data-act="none">Clear</button></div>
-  <label class="row" for="depth" style="margin-top:20px"><span>Pages per category</span><b id="depthv">${store.depth}</b></label><input id="depth" type="range" min="1" max="5" value="${store.depth}" data-in="depth">
+  <label class="row" style="margin-top:16px"><span>Pages per category</span><select data-in="depth">${[1, 2, 3, 4, 5].map(n => `<option${store.depth === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
   <p class="note" style="margin-top:4px">More pages find more deals but take longer.</p></div>
  <div class="pf"><button class="btn ghost" data-act="pclose">Cancel</button><button class="btn" data-act="pstart" ${n ? '' : 'disabled'}>${ic('scan')}Scan ${n} ${n === 1 ? 'category' : 'categories'}</button></div></div>`;
   }
@@ -673,7 +713,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
   </ol>
   <div class="tgcard ${t.on ? 'on' : ''} stack">
    <label class="sw"><input type="checkbox" data-in="tgOn" ${t.on ? 'checked' : ''}> <b>Send deals to Telegram</b></label>
-   <label class="row" style="margin-top:4px"><span>Alert from</span><b id="tgminv">${t.minDisc}% off</b></label><input type="range" min="20" max="90" step="5" value="${t.minDisc}" data-in="tgMin">
+   <label class="row" style="margin-top:4px"><span>Alert from (%)</span><input class="fld" style="width:96px" type="number" min="20" max="90" value="${t.minDisc}" data-in="tgMin"></label>
    <label class="sw"><input type="checkbox" data-in="tgDrops" ${t.drops ? 'checked' : ''}> Any price drop</label>
    <label class="sw"><input type="checkbox" data-in="tgWatch" ${t.watch ? 'checked' : ''}> Saved items that get cheaper</label>
   </div>
@@ -687,8 +727,8 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
  <div class="mob" style="gap:8px;flex-wrap:wrap"><button class="chip" data-act="theme">${ic('moon', 14)}Theme</button><button class="chip" data-act="tgopen">${ic('send', 14)}Telegram ${store.tg.on && tgReady() ? 'on' : 'off'}</button></div>
  ${typeof captureUI === 'function' && !OFFSITE ? captureUI() : scanUI()}
  <div><h4>${ic('sliders', 15)}Custom deal filters</h4>
-  <label class="row" for="minDisc"><span>Min discount</span><b id="minDiscv">${store.minDisc}%</b></label><input id="minDisc" type="range" min="0" max="90" step="5" value="${store.minDisc}" data-in="minDisc">
-  <label class="row" for="maxPrice" style="margin-top:14px"><span>Max price</span><b id="maxPricev">${store.maxPrice ? $inr(store.maxPrice) : 'Any'}</b></label><input id="maxPrice" type="range" min="0" max="2000" step="50" value="${store.maxPrice}" data-in="maxPrice">
+  <label class="row"><span>Min discount (%)</span><input class="fld" style="width:100px" type="number" min="0" max="100" value="${store.minDisc}" data-in="minDisc"></label>
+  <label class="row" style="margin-top:8px"><span>Max price (₹)</span><input class="fld" style="width:100px" type="number" min="0" step="any" placeholder="Any" value="${store.maxPrice || ''}" data-in="maxPrice"></label>
   ${[...S.products.values()].some(p => p.inStock === false) ? `<label class="sw" style="margin-top:16px"><input type="checkbox" data-in="stockOnly" ${store.stockOnly ? 'checked' : ''}> In stock only</label>` : ''}
   <label class="sw" style="margin-top:16px"><input type="checkbox" data-in="favOnly" ${S.favOnly ? 'checked' : ''}> Saved only</label>
   <label class="sw" style="margin-top:10px"><input type="checkbox" data-in="newOnly" ${S.newOnly ? 'checked' : ''}> New or price dropped</label></div>
@@ -710,8 +750,8 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
   }
   function scanStatus() {
     const reasons = [...S.fetchErrors].map(([reason, count]) => esc(reason) + (count > 1 ? ` (×${count})` : ''));
-    const result = S.products.size ? `; ${S.errors} ${S.errors === 1 ? 'category failed' : 'categories failed'}.` : ' and showed none.';
-    return `<p class="note" style="background:var(--bg);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;margin-bottom:14px">Last scan fetched <b>${S.fetched} product${S.fetched === 1 ? '' : 's'}</b>${result}${reasons.length ? `<br><b>Fetch problem${reasons.length === 1 ? '' : 's'}:</b><br>${reasons.join('<br>')}` : '<br>Nothing matched, or every category came back empty — try fewer categories, a lower minimum discount, or scan again in a few minutes.'}</p>`;
+    const result = S.products.size ? S.scanMode === 'top' ? '; a later results page failed.' : `; ${S.errors} ${S.errors === 1 ? 'category failed' : 'categories failed'}.` : '.';
+    return `<p class="note" style="background:var(--bg);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;margin-bottom:14px">Last scan fetched <b>${S.fetched} product${S.fetched === 1 ? '' : 's'}</b>${result}${reasons.length ? `<br><b>Fetch problem${reasons.length === 1 ? '' : 's'}:</b><br>${reasons.join('<br>')}` : '<br>Amazon returned no products. Check your Amazon Now delivery address, or try the other scan mode.'}</p>`;
   }
   function checklist() {
     const capture = typeof captureUI === 'function';
@@ -722,14 +762,17 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
       [typeof GM_xmlhttpRequest === 'function' ? true : null, 'Userscript installed', 'Optional. Recommended for reliable Telegram alerts.'],
       [tgReady() ? true : null, 'Telegram connected', 'Optional. Press Telegram in the top bar to connect your bot.']
     ];
-    return `<div class="check"><h3>Before your first ${capture ? 'capture' : 'scan'}</h3>${S.tried ? scanStatus() : ''}${rows.map(([ok, t, hint]) => `<div class="ck ${ok ? 'ok' : ok === false ? 'no' : 'q'}"><span>${ic(ok ? 'check' : ok === false ? 'x' : 'info', 15)}</span><div><b>${t}</b>${!ok && hint ? `<p>${hint}</p>` : ''}</div></div>`).join('')}<button class="btn" data-act="scan" style="margin-top:16px">${ic('scan')}${capture ? 'Auto-scroll page' : 'Scan deals'}</button></div>`;
+    return `<div class="check"><span class="eyebrow">Amazon Now</span><h3>Find the biggest discounts</h3>
+ ${S.tried ? scanStatus() : '<p class="note">Search Amazon Now across the store, or scan only the categories you choose.</p>'}
+ <div class="scan-actions"><button class="btn" data-act="${capture ? 'scan' : 'top'}">${ic('scan')}${capture ? 'Auto-scroll page' : 'Fetch top discounts'}</button>${capture ? '' : '<button class="btn ghost" data-act="scan">Scan categories</button>'}</div>
+ <details class="scan-help"><summary>Delivery setup &amp; help</summary>${rows.map(([ok, t, hint]) => `<div class="ck ${ok ? 'ok' : ok === false ? 'no' : 'q'}"><span>${ic(ok ? 'check' : ok === false ? 'x' : 'info', 15)}</span><div><b>${t}</b>${!ok && hint ? `<p>${hint}</p>` : ''}</div></div>`).join('')}</details></div>`;
   }
   function card(p, fav, qtyMap) {
     const inList = qtyMap[p.id];
     const status = p.lowEver ? `<span class="tg low">${ic('star', 11)}Lowest ever</span>` : p.was ? `<span class="tg">${ic('arrowdown', 11)}Price drop</span>` : p.isNew ? '<span class="tg">New</span>' : '';
     return `<article class="card ${p.inStock ? '' : 'oos'}">
  <div class="im">${p.img ? `<img src="${esc(p.img)}" alt="" loading="lazy">` : ic('bag', 26)}
-  <span class="dc ${p.disc >= 70 ? 'hot' : ''}">${p.disc}% <small>OFF</small></span>
+  <span class="dc">${p.disc}% <small>OFF</small></span>
   <button class="fv ${fav ? 'on' : ''}" data-act="fav" data-id="${esc(p.id)}" aria-label="Save deal" aria-pressed="${fav}" title="${fav ? 'Saved' : 'Save'}">${ic('heart', 16)}</button></div>
  <div class="inf"><div class="brandline"><span class="brand">${esc(p.brand)}</span>${status}</div>
   <a class="ti" ${p.url ? `href="${esc(p.url)}" target="_blank" rel="noopener"` : ''}>${esc(p.title)}</a>
@@ -743,14 +786,12 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
   const byDisc = (a, b) => b.disc - a.disc || b.save - a.save;
   function bestView(list) {
     if (!list.length) return '';
-    const top = list.slice().sort(byDisc).slice(0, 12), fav = new Set(store.favs);
-    const cats = new Map();
-    for (const p of list) { const c = categoryOf(p); if (!cats.has(c)) cats.set(c, []); cats.get(c).push(p); }
-    const rows = [...cats.entries()].map(([c, ps]) => [c, ps.sort(byDisc)]).sort((x, y) => y[1][0].disc - x[1][0].disc);
-    return `<section class="sec"><div class="sh"><h3>Biggest discounts right now</h3><span>${list.length} deals from ${cats.size} categories</span></div>
-  <div class="grid">${top.map(p => card(p, fav.has(p.id), store.list)).join('')}</div></section>
- ${rows.map(([c, ps]) => `<section class="sec"><div class="sh"><h3>${esc(c)}</h3><button class="more" data-act="seeall" data-id="${esc(c)}">See all ${ps.length}${ic('ext', 13)}</button></div>
-  <div class="hs">${ps.slice(0, 10).map(p => card(p, fav.has(p.id), store.list)).join('')}</div></section>`).join('')}`;
+    return `<section class="sec"><div class="sh"><h3>Biggest discounts right now</h3><span>Highest discount first</span></div>${dealGrid(list.slice().sort(byDisc), 'grid')}</section>`;
+  }
+  function dealGrid(list, view) {
+    const fav = new Set(store.favs);
+    return `<div class="grid ${view}">${list.slice(0, S.shown).map(p => card(p, fav.has(p.id), store.list)).join('')}</div>
+ ${list.length > S.shown ? `<div style="text-align:center;margin-top:18px"><button class="btn ghost" data-act="more">Show more (${list.length - S.shown} left)</button></div>` : ''}`;
   }
   function refinementUI() {
     const products = [...S.products.values()];
@@ -758,23 +799,22 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     const brands = [...new Set(products.map(p => p.brand).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     const units = new Set(products.map(p => p.unit?.base));
     const hasUnits = hasUnitPrices(), sort = effectiveSort(hasUnits);
-    if (S.cat && !categories.includes(S.cat)) categories.push(S.cat);
+    const cats = selected(S.cat), prices = selected(store.priceBand), discounts = selected(store.discountBands);
+    for (const c of cats) if (!categories.includes(c)) categories.push(c);
     if (S.brand && !brands.includes(S.brand)) brands.push(S.brand);
     if (S.unitBase) units.add(S.unitBase);
-    const discounts = [...new Set([...DISCOUNT_TIERS, store.minDisc])].sort((a, b) => a - b);
+    const menu = (id, label, count, items) => `<details class="facetmenu" id="${id}" name="deal-facets"><summary class="chip ${count ? 'on' : ''}" data-menu="${id}">${label}${count ? ' · ' + count : ''}</summary><div class="options chips" role="group" aria-label="${label}">${items}</div></details>`;
     const option = (value, label, selected) => `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`;
     return `<section class="refine" aria-label="Deal filters">
- <div class="facet categoryrow"><span class="label" id="category-label">Category</span><div class="chips" id="categories" role="group" aria-labelledby="category-label">${chip('category', '', 'All categories', !S.cat)}${categories.map(c => chip('category', c, c, S.cat === c)).join('')}</div></div>
  <div class="refinerow">
-  <div class="facet" role="group" aria-label="Minimum discount"><span class="label">Discount</span><div class="chips">${discounts.map(n => chip('discount', n, n ? n + '%+' : 'Any', store.minDisc === n)).join('')}</div></div>
-  <div class="facet" role="group" aria-label="Price band"><span class="label">Price</span><div class="chips">${chip('priceband', '', 'Any', !store.priceBand && !store.maxPrice)}${Object.entries(PRICE_BANDS).map(([id, [label]]) => chip('priceband', id, label, store.priceBand === id)).join('')}${store.maxPrice ? `<span class="count">Up to ${$inr(store.maxPrice)}</span>` : ''}</div></div>
- </div>
- <div class="refinerow">
+  <div class="facet" role="group" aria-label="Discount bands"><span class="label">Discount</span><div class="chips">${chip('discount', '', 'Any', !discounts.length && !store.minDisc)}${DISCOUNT_TIERS.map((lo, i) => chip('discount', lo, DISCOUNT_TIERS[i + 1] ? `${lo}–${DISCOUNT_TIERS[i + 1] - 1}%` : `${lo}%+`, discounts.includes(lo))).join('')}${store.minDisc ? `<span class="count">Min ${store.minDisc}%</span>` : ''}</div></div>
+  ${categories.length > 1 ? menu('categories', 'Category', cats.length, chip('category', '', 'All categories', !cats.length) + categories.map(c => chip('category', c, c, cats.includes(c))).join('')) : ''}
+  ${menu('priceoptions', 'Price', prices.length || Number(!!store.maxPrice), chip('priceband', '', 'Any price', !prices.length && !store.maxPrice) + Object.entries(PRICE_BANDS).map(([id, [label]]) => chip('priceband', id, label, prices.includes(id))).join('') + (store.maxPrice ? `<span class="count">Up to ${$inr(store.maxPrice)}</span>` : ''))}
   ${brands.length ? `<label class="facet"><span class="label">Brand</span><select data-in="brand">${option('', 'All brands', !S.brand)}${brands.map(b => option(b, b, S.brand === b)).join('')}</select></label>` : ''}
   ${Object.keys(UNIT_LABELS).some(unit => units.has(unit)) ? `<label class="facet"><span class="label">Compare</span><select data-in="unitBase">${option('', 'Any unit', !S.unitBase)}${Object.entries(UNIT_LABELS).filter(([unit]) => units.has(unit)).map(([unit, label]) => option(unit, label, S.unitBase === unit)).join('')}</select></label>` : ''}
   ${S.tab !== 'best' ? `<label class="facet"><span class="label">Sort</span><select data-in="sort">${Object.entries(SORTS).filter(([id]) => id !== 'unit' || hasUnits).map(([id, [label]]) => option(id, label, sort === id)).join('')}</select></label>
   <div class="facet" role="group" aria-label="Card layout">${chip('view', 'grid', 'Grid', store.view === 'grid')}${chip('view', 'list', 'List', store.view === 'list')}</div>` : ''}
-  <div class="facet" role="group" aria-label="Deal signals">${Object.entries(PRESETS).map(([id, [label]]) => chip('preset', id, label, S.preset === id)).join('')}</div>
+  ${menu('signals', 'Deal signals', Number(!!S.preset), Object.entries(PRESETS).map(([id, [label]]) => chip('preset', id, label, S.preset === id)).join(''))}
   <button class="reset" data-act="resetfilters">Reset filters</button>
  </div></section>`;
   }
@@ -784,15 +824,14 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     const list = filtered();
     const tabs = [['best', 'Best deals'], ['all', 'All deals'], ['saved', 'Saved' + (store.favs.length ? ' · ' + store.favs.length : '')]];
     const head = `<div class="pagehead"><div><span class="eyebrow">Amazon Now</span><h1>Deal finder</h1></div><span class="count">${list.length} of ${S.products.size} deals</span></div>
- <div class="tabs" role="group" aria-label="Deal view">${tabs.map(([k, l]) => `<button class="${S.tab === k ? 'on' : ''}" aria-pressed="${S.tab === k}" data-act="tab" data-id="${k}">${l}</button>`).join('')}${S.scanning ? `<span class="live">${ic('scan', 14)}Scanning ${S.done}/${S.total}</span>` : ''}</div>`;
+ <div class="tabs" role="group" aria-label="Deal view">${tabs.map(([k, l]) => `<button class="${S.tab === k ? 'on' : ''}" aria-pressed="${S.tab === k}" data-act="tab" data-id="${k}">${l}</button>`).join('')}${S.scanning ? `<span class="live">${ic('scan', 14)}${S.scanMode === 'top' ? 'Fetching top discounts…' : `Scanning ${S.done}/${S.total}`}</span>` : ''}</div>`;
     let body;
     if (S.tab === 'best') {
-      body = bestView(list) || `<div class="empty"><span class="ei">${ic(S.scanning ? 'scan' : 'tag', 26)}</span><b>${S.scanning ? 'Finding the best deals…' : 'No matching deals'}</b>${S.scanning ? 'They appear here as each category comes in.' : 'Try another price band or reset your filters.'}</div>`;
+      body = bestView(list) || `<div class="empty"><span class="ei">${ic(S.scanning ? 'scan' : 'tag', 26)}</span><b>${S.scanning ? 'Finding the best deals…' : 'No matching deals'}</b>${S.scanning ? 'Deals appear here as Amazon returns them.' : 'Try another discount or price band, or reset your filters.'}</div>`;
     } else {
       const fav = new Set(store.favs);
       const noSaves = S.tab === 'saved' && !fav.size;
-      body = list.length ? `<div class="grid ${store.view}">${list.slice(0, S.shown).map(p => card(p, fav.has(p.id), store.list)).join('')}</div>
-   ${list.length > S.shown ? `<div style="text-align:center;margin-top:24px"><button class="btn ghost" data-act="more">Show more (${list.length - S.shown} left)</button></div>` : ''}`
+      body = list.length ? dealGrid(list, store.view)
         : `<div class="empty"><span class="ei">${ic(noSaves ? 'heart' : 'tag', 26)}</span><b>${noSaves ? 'Nothing saved yet' : 'No matching deals'}</b>${noSaves ? 'Tap the heart on any deal to keep an eye on it.' : 'Try another price band or reset your filters.'}</div>`;
     }
     return `<main id="main"><div class="workspace">${head}${refinementUI()}${!S.scanning && S.fetchErrors.size ? scanStatus() : ''}${body}</div></main>`;
@@ -809,7 +848,8 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     const dark = store.theme === 'dark' || (store.theme === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches);
     const keepScroll = (root.getElementById('main') || {}).scrollTop || 0;
     const sideScroll = (root.querySelector('aside') || {}).scrollTop || 0;
-    const catScroll = (root.getElementById('categories') || {}).scrollLeft || 0;
+    const openMenu = root.querySelector('.facetmenu[open]');
+    const menuScroll = openMenu?.querySelector('.options').scrollTop;
     const focused = root.activeElement?.dataset;
     const count = Object.values(store.list).reduce((a, b) => a + b, 0);
     const pct = S.total ? Math.round(S.done / S.total * 100) : 0;
@@ -819,7 +859,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
  <div class="logo"><span class="mk">${ic('arrowdown', 20)}</span><div><b>Amazon Now Deals</b><small>${OFFSITE ? '<span class="flag">Not on store</span>' : 'PriceDrop Hunter'}</small></div></div>
  <label class="search">${ic('search', 17)}<input data-in="q" aria-label="Search deals" placeholder="Search products or brands" value="${esc(S.q)}"><kbd>/</kbd></label><span class="sp"></span>
  <button class="hb" data-act="side" aria-label="Tools and settings" aria-controls="workspace-tools" aria-expanded="${sideOpen}">${ic('sliders', 16)}<span class="lb">Tools</span></button>
- ${capture ? '' : S.scanning ? `<button class="sb stop" data-act="stop" aria-label="Stop scan">${ic('stop', 16)}<span class="lb">Stop</span></button>` : `<button class="sb" data-act="scan" aria-label="Scan categories">${ic('scan', 16)}<span class="lb">Scan</span></button>`}
+ ${capture || OFFSITE ? '' : S.scanning ? `<button class="sb stop" data-act="stop" aria-label="Stop scan">${ic('stop', 16)}<span class="lb">Stop</span></button>` : `<button class="sb" data-act="top" aria-label="Fetch top discounts">${ic('scan', 16)}<span class="lb">Top discounts</span></button>`}
  <button class="hb tgb" data-act="tgopen" aria-label="Telegram alerts" title="Telegram alerts">${ic('send', 16)}<span class="lb">Telegram</span><span class="dot ${store.tg.on && tgReady() ? 'on' : ''}"></span></button>
  <button class="ib" data-act="theme" title="${dark ? 'Light' : 'Dark'} mode">${ic(dark ? 'sun' : 'moon')}</button>
  <button class="hb" data-act="panel" aria-label="Shopping list" title="Shopping list">${ic('bag')}<span class="lb">List</span>${count ? `<span class="n">${count}</span>` : ''}</button>
@@ -827,11 +867,12 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
  <div class="body">${sideOpen ? '<div class="scrim side" data-act="side"></div>' : ''}${sidebar()}${mainView()}</div>${S.panel ? '<div class="scrim" data-act="closepanel"></div>' : ''}${drawer()}${S.pick ? pickerUI() : ''}${S.tgm ? tgModal() : ''}<div class="toast" id="toast"></div>`;
     const m = root.getElementById('main'); if (m) m.scrollTop = keepScroll;
     const a = root.querySelector('aside'); if (a) a.scrollTop = sideScroll;
-    const cats = root.getElementById('categories'); if (cats) cats.scrollLeft = catScroll;
+    const menu = openMenu && root.getElementById(openMenu.id);
+    if (menu) { menu.open = true; menu.querySelector('.options').scrollTop = menuScroll; }
     if (focused?.in === 'q') { const i = root.querySelector('[data-in=q]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
     else if (focused) {
-      const controls = root.querySelectorAll('.refine [data-act],.refine [data-in],.tabs [data-act]');
-      const next = [...controls].find(({ dataset }) => focused.in ? dataset.in === focused.in : focused.act && dataset.act === focused.act && dataset.id === focused.id);
+      const controls = root.querySelectorAll('.refine [data-act],.refine [data-in],.refine [data-menu],.tabs [data-act],aside [data-in]');
+      const next = [...controls].find(({ dataset }) => focused.in ? dataset.in === focused.in : focused.menu ? dataset.menu === focused.menu : focused.act && dataset.act === focused.act && dataset.id === focused.id);
       if (next) next.focus({ preventScroll: true });
     }
   }
@@ -923,12 +964,12 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     if (k === 'q') { S.q = e.target.value; reFilter(); return; }
     if (P.locInput(k, e.target.value)) return;
     if (k === 'tgToken' || k === 'tgChat') { store.tg[k === 'tgToken' ? 'token' : 'chat'] = e.target.value.trim(); save(); return; }
-    if (k === 'tgMin') { store.tg.minDisc = +e.target.value; save(); const b = root.getElementById('tgminv'); if (b) b.textContent = store.tg.minDisc + '% off'; return; }
+    if (k === 'tgMin' && e.target.value && e.target.validity.valid) { store.tg.minDisc = +e.target.value; save(); return; }
     if (k === 'depth' || k === 'minDisc' || k === 'maxPrice') {
-      const value = store[k] = +e.target.value;
+      if (e.target.validity?.valid === false) return;
+      store[k] = +e.target.value;
       if (k === 'maxPrice') store.priceBand = '';
-      const label = root.getElementById(k + 'v');
-      if (label) label.textContent = k === 'depth' ? value : k === 'minDisc' ? value + '%' : value ? $inr(value) : 'Any';
+      if (k === 'minDisc') store.discountBands = [];
       save();
     }
   });
@@ -964,6 +1005,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
       case 'grp': store.groups = store.groups.includes(id) ? store.groups.filter(x => x !== id) : store.groups.concat(id); save(); render(); break;
       case 'all': store.groups = GROUPS.map(g => g.id); save(); render(); break;
       case 'none': store.groups = []; save(); render(); break;
+      case 'top': sideOpen = false; scan('top'); break;
       case 'scan': openPicker(); break;
       case 'pstart': if (!store.groups.length) { toast('Pick at least one category'); break; } S.pick = false; render(); scan(); break;
       case 'pclose': S.pick = false; render(); break;
@@ -979,17 +1021,17 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
         else { store.favs = store.favs.concat(id); const p = S.products.get(id); if (p) store.favAt[id] = p.price; }
         save(); render(); break;
       case 'preset': S.preset = S.preset === id ? '' : id; S.shown = 60; render(); break;
-      case 'category': S.cat = id; S.shown = 60; render(); break;
-      case 'discount': store.minDisc = +id; S.shown = 60; save(); render(); break;
-      case 'priceband': store.priceBand = id; store.maxPrice = 0; S.shown = 60; save(); render(); break;
+      case 'category': S.cat = toggle(S.cat, id); S.shown = 60; render(); break;
+      case 'discount': store.discountBands = toggle(store.discountBands, id === '' ? '' : +id); store.minDisc = 0; S.shown = 60; save(); render(); break;
+      case 'priceband': store.priceBand = toggle(store.priceBand, id); store.maxPrice = 0; S.shown = 60; save(); render(); break;
       case 'resetfilters':
         S.q = S.cat = S.brand = S.unitBase = S.preset = '';
         store.priceBand = '';
+        store.discountBands = [];
         S.favOnly = S.newOnly = false; S.shown = 60;
         store.minDisc = store.maxPrice = 0; store.stockOnly = defaults.stockOnly; save(); render();
         break;
       case 'tab': S.tab = id; S.shown = 60; render(); { const m = root.getElementById('main'); if (m) m.scrollTop = 0; } break;
-      case 'seeall': S.tab = 'all'; S.cat = id; S.shown = 60; render(); { const m = root.getElementById('main'); if (m) m.scrollTop = 0; } break;
       case 'hide': store.hidden.push(id); save(); render(); toast('Hidden — undo via Tools › Unhide'); break;
       case 'unhide': store.hidden = []; save(); render(); break;
       case 'add': store.list[id] = (store.list[id] || 0) + 1; { const p = S.products.get(id); if (p) store._cache[id] = p; } save(); render(); break;
@@ -1024,7 +1066,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     }
     else if (!typing && !e.metaKey && !e.ctrlKey) {
       if (e.key === '/') { e.preventDefault(); const i = root.querySelector('[data-in=q]'); i && i.focus(); }
-      else if (e.key.toLowerCase() === 's') S.scanning ? (S.ctl.stop = true) : openPicker();
+      else if (e.key.toLowerCase() === 's') S.scanning ? (S.ctl.stop = true) : scan('top');
     }
     if (!typing || e.key === 'Escape') e.stopPropagation();
   }, true);
@@ -1065,7 +1107,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
   }
   const api = {
     runSelfTest() { return selfTest(); },
-    show() { fab.style.display = 'none'; host.style.display = 'block'; if (!OFFSITE && !S.scanning && !S.products.size && typeof captureUI !== 'function') setTimeout(openPicker, 300); prevOverflow = document.documentElement.style.overflow; document.documentElement.style.overflow = 'hidden'; render(); },
+    show() { fab.style.display = 'none'; host.style.display = 'block'; prevOverflow = document.documentElement.style.overflow; document.documentElement.style.overflow = 'hidden'; render(); },
     hide() { host.style.display = 'none'; document.documentElement.style.overflow = prevOverflow; updateFab(); placeFab(); fab.style.display = 'block'; },
     toggle() { host.style.display === 'none' ? api.show() : api.hide(); }
   };

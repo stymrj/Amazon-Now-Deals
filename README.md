@@ -1,6 +1,6 @@
 # PriceDrop Hunter for Amazon Now — v2
 
-Scans the Amazon Now categories and keywords you pick and shows the biggest discounts, then the best deals of each group. It runs in your own browser as a bookmarklet or userscript. Nothing is uploaded and there is no account.
+Find the biggest discounts across Amazon Now or scan the categories you pick. It runs in your own browser as a bookmarklet or userscript. Nothing is uploaded and there is no account.
 
 **Live page:** https://satyamraj.in/Amazon-Now-Deals/
 
@@ -52,11 +52,11 @@ The browser tool already had what a plain deal list doesn't, and v2 keeps all of
 
 ## Use
 
-Pick categories in the picker, press Scan, and watch deals arrive — up to 4 categories fetch in parallel with a progress bar. Items are deduped across pages and categories. Press **Self-test** in the sidebar any time to check the parser without scanning.
+Open the tool on Amazon Now and click **Fetch top discounts** to search across the store. **Best deals** ranks fetched products by percentage off, highest first. For a focused scan, click **Scan categories** on the start screen or in **Tools**, then pick the categories to check. Items are deduped across pages and categories. Press **Self-test** in Tools to check the parser without scanning.
 
-Use the filters above the cards to combine a category, discount tier and price band. In **All deals**, choose a unit and sort by **Unit price** to compare packs on the same basis. Open **Tools** for custom price and discount limits, exports, and the self-test.
+Select any combination of discount bands, price bands, and available categories above the cards. A deal can match any choice within each filter, but must match all active filters. **Reset filters** clears refinements. In **All deals**, choose a unit and sort by **Unit price** to compare packs on the same basis. Open **Tools** for custom limits and exports.
 
-Keyboard shortcuts: `/` search, `S` scan or stop, `Esc` close.
+Keyboard shortcuts: `/` search, `S` fetch top discounts or stop, `Esc` close.
 
 ## Telegram alerts (browser)
 
@@ -87,12 +87,12 @@ A session cookie works like your password for that site. Keep it only in GitHub 
 
 ## How it gets data
 
-Uses the `tez/browse` JSON endpoints the Amazon Now pages use (`category` / `merch` / `searchByKeyword`, with your Brand ID and session), from your signed-in tab — plus the `/s?i=amazontez` search page as a fallback when the JSON endpoint returns nothing for a keyword. Requests retry with backoff on HTTP 429/503.
+**Fetch top discounts** pages through Amazon Now's store-scoped `/s?i=amazontez` search with `s=pct-off-with-tax`. It requests up to 15 pages, stops at the last or a repeated page, and sorts the parsed products locally. **Scan categories** still uses the `tez/browse` JSON endpoints (`category` / `merch` / `searchByKeyword`) with your Brand ID and session, and falls back to HTML search when a keyword returns empty JSON. Requests retry with backoff on HTTP 429/503.
 
 ## Troubleshooting
 
 - **Blank results / "0 products":** read the message under the checklist — it names the cause. Sign in to Amazon, open amazon.in/tez/browse/home so your Amazon Now address and Brand ID are set, then scan again.
-- **Robot check / 503:** Amazon showed a check or a rush-hour error page. Open amazon.in normally, complete any check, wait a few minutes, and retry. This is Amazon throttling, not an empty deal list.
+- **Robot check / 503:** Amazon did not return product results for your session. Open Amazon Now normally and confirm it works with your signed-in session and delivery address before retrying.
 - **Only some categories empty:** that aisle may genuinely have no deals at your minimum discount — lower it, or pick fewer categories for a faster scan (98 aisles × 2 pages takes a while).
 - **Telegram test fails in the bookmarklet:** install the userscript; some shops block bookmarklets from calling Telegram.
 - **Bot run fails with `Missing settings: …`:** the named secret is not set in your fork — add it under Settings → Secrets and variables → Actions.
