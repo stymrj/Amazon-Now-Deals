@@ -139,6 +139,16 @@ Run `sudo systemctl daemon-reload && sudo systemctl enable --now amazon-now-bot`
 
 **No-cost host options**: use an always-on computer you already own, or check for an always-on cloud VM free tier, such as Oracle Cloud Always Free where available. Check limits, availability, and persistent disk terms before choosing one. Sleeping web-service tiers and GitHub Actions aren’t suitable for a continuously polling bot. No deployment is performed by this repo; the host and credentials are yours.
 
+## Troubleshooting a scan
+
+- Start with **70%+ under ₹50 (grocery steals)**, the default for an unconfigured Quick scan. It makes one store-scoped search with Amazon's 70% and price refiners. Choose **80%+ off** or **50%+ · Any price** to broaden your scan; you can also combine your own bands.
+- Quick scans stop each source at 20 pages or when a discount-sorted page is entirely below your minimum. **Scan details** shows why each source stopped. **Deep scan** keeps its category coverage: aisle pages aren't sorted by discount, so skipping their later pages could miss a deal.
+- The status stays visible after a scan finishes or is stopped. The first 120 matching deals render initially; use **Show more** for the next batch. If the brand dropdown doesn't list the brand you want, try **Find a brand**.
+
+- Check the **version badge** in the panel header. If an older hosted bookmark only toggles the panel, replace it with the latest mobile loader from the install page.
+- Run a scan and open **Tools → Copy debug report** to inspect the request statuses, counts, active filters, detected Brand ID, and delivery pincode. The report redacts search terms and keeps only the tag structure of the beginning of an empty HTML response. Review the report before sharing it.
+- If Amazon's scoped search results have no verifiable Amazon Now cards, the panel may show unverified matches with a warning. Try **Deep scan** to get verified Amazon Now category results. The tool does not infer an outlet name from your pincode.
+
 ## How it gets data
 
 **Top discounts** uses Amazon Now's discount-sorted search with the supported discount and price refinements. In addition to stopping at the last or a repeated page, each sorted search stops when a nonempty page is entirely below the scan's minimum discount. **Deep scan** uses the `tez/browse` category and merch endpoints, where price and discount filters apply locally. Scans run up to four requests in parallel and retain retry backoff for HTTP 429/503.
