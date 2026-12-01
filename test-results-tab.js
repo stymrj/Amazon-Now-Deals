@@ -259,6 +259,7 @@ function renderCards(products) {
   const scanState = { products: new Map(), fetchErrors: new Map(), tab: 'best' };
   const scanJobs = [kwJob];
   const toasts = [];
+  let syncScanLocation = () => {}, scanSaves = 0, priceWrites = 0;
   let useSelectedGroups = false;
   const progressive = [];
   const filterStart = src.indexOf('  const DISCOUNT_TIERS');
@@ -272,7 +273,7 @@ function renderCards(products) {
       const before = scanState.products.size;
       for (const p of products) if (!scanState.products.has(p.id)) scanState.products.set(p.id, p);
       return scanState.products.size - before;
-    }, () => {}, () => {}, () => {}, msg => toasts.push(msg), 0, () => {});
+    }, () => { priceWrites++; }, () => { scanSaves++; }, () => {}, msg => toasts.push(msg), 0, () => syncScanLocation());
   scanState.locationChanged = true;
   session.delete('__aznowBrandId');
   lib.store.brandId = '';
@@ -296,6 +297,24 @@ function renderCards(products) {
   await runScan();
   check('category scan increments cursorless offsets by one and follows explicit cursors', offsets.join() === '0,1,8,9', offsets.join());
   scanJobs[0] = kwJob;
+  let pin = '122001', releaseOldPage;
+  syncScanLocation = new Function('deliveryInfo', 'S', 'store', 'save', 'stopScan',
+    'let lastPincode = "122001", locationRequested = false, locationHint = false, rq = 0; const locationKey = "test-pincode"; return ' + grabFn('syncDeliveryLocation'))(
+    () => ({ pincode: pin }), scanState, lib.store, () => {},
+    () => { scanState.ctl.stop = true; scanState.ctl.controller.abort(); });
+  const writesBeforeMove = priceWrites, savesBeforeMove = scanSaves;
+  global.window.fetch = () => new Promise(resolve => { releaseOldPage = resolve; });
+  const oldAreaScan = runScan();
+  const oldAreaCtl = scanState.ctl;
+  pin = '110001';
+  releaseOldPage(resp({ json: fixture }));
+  await oldAreaScan;
+  check('a location change aborts the old scan, dropping its pending page and all scan price writes and saves',
+    oldAreaCtl.controller.signal.aborted && oldAreaCtl.disposed && !scanState.scanning
+    && !scanState.products.size && scanState.scanDetails[0].stop === 'Delivery location changed'
+    && priceWrites === writesBeforeMove && scanSaves === savesBeforeMove);
+  syncScanLocation = () => {};
+  lib.locInput('brandId', 'TESTBRAND1');
   // 5b. tez empty on page 1 -> /s HTML fallback returns cards (sponsored skipped).
   const html = '<div data-asin="B0FB000001"><h2><a href="/dp/B0FB000001?almBrandId=TESTBRAND1"><span>Diwali Diya Set</span></a></h2><span data-csa-c-price-to-pay="99" data-csa-c-strike-through-price="329"></span><img class="s-image" src="https://example.com/d1.jpg"></div>'
     + '<div data-asin="B0FB000002"><h2><a><span>Sponsored Diya</span></a></h2><span class="puis-sponsored-label-text">Sponsored</span><span data-csa-c-price-to-pay="10" data-csa-c-strike-through-price="20"></span></div>'

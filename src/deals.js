@@ -505,6 +505,13 @@
     }));
     S.scanDetails = queue;
     render();
+    const checkLocation = () => {
+      if (!ctl.disposed) {
+        syncDeliveryLocation();
+        if (ctl.disposed) render();
+      }
+      return !ctl.disposed;
+    };
     const runJob = async detail => {
       let { job } = detail;
       const seen = new Set();
@@ -512,8 +519,9 @@
       try {
         let offset = 0;
         for (let page = 1; !ctl.stop && !ctl.limited; page++) {
+          if (!checkLocation()) break;
           const items = await P.fetchPage(job, page, ctl, offset);
-          if (ctl.stop) break;
+          if (ctl.stop || !checkLocation()) break;
           if (items.searchJob) job = items.searchJob;
           if (items.error) {
             S.errors++;
@@ -555,7 +563,7 @@
           if (!ctl.limited) await P.pace(job);
         }
       } catch (e) { if (!ctl.stop) { S.errors++; detail.stop = 'Fetch error'; } }
-      S.done++; scheduleRender();
+      if (!ctl.disposed) { S.done++; scheduleRender(); }
     };
     let nextJob = 0;
     const worker = async () => {
@@ -566,11 +574,11 @@
       }
     };
     await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
+    if (!checkLocation()) return;
     for (const detail of queue) {
       if (!detail.stop) detail.stop = ctl.stop ? 'Stopped by you' : 'Rate limit stopped scan';
     }
     if (rq) { clearTimeout(rq); rq = 0; }
-    if (ctl.disposed) return;
     S.scanning = false; S.tried = true; S.finishedAt = Date.now();
     if (!S.usingFallback) recordPrices();
     store.lastScan = Date.now(); save(); render();
@@ -1001,6 +1009,12 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     if (pincode && pincode !== lastPincode) {
       if (lastPincode || locationRequested) {
         S.locationChanged = true;
+        if (S.scanning) {
+          S.ctl.disposed = true; stopScan();
+          if (rq) { clearTimeout(rq); rq = 0; }
+          S.scanning = false; S.tried = true; S.finishedAt = Date.now();
+          for (const detail of S.scanDetails) if (!detail.stop) detail.stop = 'Delivery location changed';
+        }
         store.brandId = '';
         try { sessionStorage.removeItem('__aznowBrandId'); } catch (e) { /* storage unavailable */ }
         save();
