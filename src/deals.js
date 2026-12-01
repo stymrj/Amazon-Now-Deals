@@ -963,22 +963,28 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     if (k === 'q') { S.q = e.target.value; reFilter(); return; }
     if (P.locInput(k, e.target.value)) return;
     if (k === 'tgToken' || k === 'tgChat') { store.tg[k === 'tgToken' ? 'token' : 'chat'] = e.target.value.trim(); save(); return; }
-    if (k === 'tgMin' && e.target.value && e.target.validity.valid) { store.tg.minDisc = +e.target.value; save(); return; }
-    if (k === 'depth' || k === 'minDisc' || k === 'maxPrice') {
+    if (k === 'depth' || k === 'maxPrice') {
       if (e.target.validity?.valid === false) return;
       store[k] = +e.target.value;
       if (k === 'maxPrice') store.priceBand = '';
-      if (k === 'minDisc') store.discountBands = [];
       save();
     }
   });
   root.addEventListener('change', e => {
     const k = e.target.dataset && e.target.dataset.in; if (!k) return;
     const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    if (k === 'tgMin') {
+      if (!v || !e.target.validity.valid) { e.target.value = store.tg.minDisc; return; }
+      store.tg.minDisc = +v; save(); return;
+    }
     if (k === 'tgOn' || k === 'tgDrops' || k === 'tgWatch') {
       store.tg[{ tgOn: 'on', tgDrops: 'drops', tgWatch: 'watch' }[k]] = v; save(); render();
       if (k === 'tgOn' && v && !tgReady()) toast('Add your bot token and chat ID too');
       return;
+    }
+    if (k === 'minDisc') {
+      if (!e.target.validity.valid) { e.target.value = store.minDisc; return; }
+      store.minDisc = +v; store.discountBands = []; save();
     }
     if (k === 'minDisc' || k === 'maxPrice') { S.shown = 60; render(); return; }
     if (k === 'stockOnly') { store.stockOnly = v; save(); }

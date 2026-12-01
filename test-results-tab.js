@@ -209,20 +209,38 @@ function renderCards(products) {
     && mixedResults.includes(noData) && mixedResults.split(refused).length === 2 && mixedResults.split(noData).length === 2);
 
   console.log('== 6. numeric limits and scan depth keep the active control in place ==');
-  const handlers = {}, rangeStore = {};
-  let renders = 0;
+  const handlers = {}, rangeStore = { minDisc: 0, discountBands: [50, 80], tg: { minDisc: 60 } };
+  let renders = 0, writes = 0;
   const rangeState = { shown: 120 };
   const eventCode = src.slice(src.indexOf("  root.addEventListener('input'"), src.indexOf("  root.addEventListener('click'"));
   new Function('root', 'S', 'P', 'store', 'save', 'render', '$inr', eventCode)(
     { addEventListener: (name, fn) => { handlers[name] = fn; } },
-    rangeState, { locInput: () => false }, rangeStore, () => {}, () => { renders++; }, n => '₹' + n);
+    rangeState, { locInput: () => false }, rangeStore, () => { writes++; }, () => { renders++; }, n => '₹' + n);
+  for (const [key, partial, invalid] of [['minDisc', '10', '101'], ['tgMin', '80', '800']]) {
+    const before = writes, previous = key === 'minDisc' ? rangeStore.minDisc : rangeStore.tg.minDisc;
+    const target = { dataset: { in: key }, value: partial, validity: { valid: true } };
+    handlers.input({ target });
+    target.value = invalid;
+    target.validity.valid = false;
+    handlers.input({ target });
+    handlers.change({ target });
+    check(key + ' rejects an invalid edit without committing partial digits or clearing bands',
+      writes === before && (key === 'minDisc' ? rangeStore.minDisc : rangeStore.tg.minDisc) === previous
+      && rangeStore.discountBands.join() === '50,80');
+  }
   for (const [key, values] of [['depth', [2, 4]], ['minDisc', [10, 35]], ['maxPrice', [100, 200]]]) {
-    const before = renders;
+    const before = renders, previous = rangeStore[key];
     for (const value of values) handlers.input({ target: { dataset: { in: key }, value: String(value) } });
-    check(key + ' updates without re-rendering on input', renders === before && rangeStore[key] === values[1]);
-    handlers.change({ target: { dataset: { in: key }, value: String(values[1]) } });
+    if (key === 'minDisc') check('minDisc keeps the previous filter until commit', renders === before && rangeStore[key] === previous);
+    else check(key + ' updates without re-rendering on input', renders === before && rangeStore[key] === values[1]);
+    handlers.change({ target: { dataset: { in: key }, value: String(values[1]), validity: { valid: true } } });
     check(key + ' renders only if it changes deal filters', renders === before + (key === 'depth' ? 0 : 1));
   }
+  check('a valid minDisc commit saves the new minimum and replaces the selected bands',
+    rangeStore.minDisc === 35 && !rangeStore.discountBands.length);
+  const beforeAlert = writes;
+  handlers.change({ target: { dataset: { in: 'tgMin' }, value: '75', validity: { valid: true } } });
+  check('a valid tgMin commit saves the new alert minimum', rangeStore.tg.minDisc === 75 && writes === beforeAlert + 1);
 
   const filterStart = src.indexOf('  const DISCOUNT_TIERS');
   const filterEnd = src.indexOf('  // ───────────────────────── UI', filterStart);
