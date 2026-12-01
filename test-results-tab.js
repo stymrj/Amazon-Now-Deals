@@ -114,8 +114,9 @@ function renderCards(products) {
     'return async ' + grabFn('scan'))(
     { jobs: () => scanJobs, fetchPage: lib.fetchPage }, scanStore, scanState,
     false, () => {}, () => {}, products => {
-      for (const p of products) scanState.products.set(p.id, p);
-      return products.length;
+      const before = scanState.products.size;
+      for (const p of products) if (!scanState.products.has(p.id)) scanState.products.set(p.id, p);
+      return scanState.products.size - before;
     }, () => {}, () => {}, () => {}, msg => toasts.push(msg), 0);
   await runScan();
   check('browser scan follows cursor across empty pages and stops on hasMoreWidgets=false', offsets.join() === '0,24,31', offsets.join());
@@ -129,6 +130,47 @@ function renderCards(products) {
   r = await lib.fetchPage(kwJob, 1, { stop: false });
   check('/s fallback: 2 cards (sponsored skipped), 70% off on first', r.length === 2 && r[0].disc === 70, 'len ' + r.length);
   check('/s fallback cards render', (renderCards(r).match(/<article class="card\b/g) || []).length === 2);
+  const openingTagAd = '<div data-component-type="sp-sponsored-result" data-asin="B0FB000009"><h2>Sponsored Item</h2><span data-csa-c-price-to-pay="10" data-csa-c-strike-through-price="999"></span></div>';
+  const openingTagItems = lib.extractFromSearchHtml(openingTagAd + html, 'Test').items;
+  check('/s skips ads marked only on the opening tag without dropping organic deals',
+    openingTagItems.map(p => p.id).join() === 'B0FB000001,B0FB000003',
+    'ASINs: ' + openingTagItems.map(p => p.id).join());
+
+  const topUrls = [];
+  const nextLink = '<a class="s-pagination-item s-pagination-next" href="?page=2">Next</a>';
+  const highDeal = '<div data-asin="B0FB000004"><h2>High Discount Deal</h2><span data-csa-c-price-to-pay="₹20"></span><span class="a-price" data-a-strike><span class="a-offscreen">₹400</span></span></div>';
+  global.window.fetch = async (url, options) => {
+    topUrls.push([new URL(url), options.credentials]);
+    return resp({ ct: 'text/html', text: topUrls.length === 1 ? html + nextLink : html + highDeal });
+  };
+  await runScan('top');
+  check('top scan uses a paginated, store-scoped Amazon Now search sorted by discount',
+    topUrls.length === 2 && topUrls.every(([url, credentials], i) => url.pathname === '/s'
+      && url.searchParams.get('i') === 'amazontez' && url.searchParams.get('s') === 'pct-off-with-tax'
+      && url.searchParams.get('rh') === 'n:100147972031' && url.searchParams.get('almBrandId') === 'TESTBRAND1'
+      && url.searchParams.get('page') === String(i + 1) && credentials === 'include'));
+  const topItems = [...scanState.products.values()].sort(byDisc);
+  check('top scan retains the highest deal from page 2 and dedupes cards from page 1',
+    topItems.length === 3 && topItems[0].id === 'B0FB000004' && topItems[0].disc === 95);
+
+  topUrls.length = 0;
+  global.window.fetch = async url => {
+    topUrls.push(new URL(url));
+    return resp({ ct: 'text/html', text: html + nextLink });
+  };
+  await runScan('top');
+  check('top scan stops when Amazon repeats a page that advertises another page', topUrls.length === 2);
+
+  const sponsoredPage = '<div data-asin="B0AD000001"><h2>Sponsored Deal</h2><span class="puis-sponsored-label-text">Sponsored</span><span data-csa-c-price-to-pay="10" data-csa-c-strike-through-price="999"></span></div>';
+  topUrls.length = 0;
+  global.window.fetch = async url => {
+    topUrls.push(new URL(url));
+    return resp({ ct: 'text/html', text: topUrls.length === 1 ? sponsoredPage + nextLink : highDeal });
+  };
+  await runScan('top');
+  check('top scan follows Next past a sponsored-only page',
+    topUrls.length === 2 && scanState.products.size === 1 && scanState.products.has('B0FB000004'),
+    'pages fetched: ' + topUrls.length);
   // 5c. 503 twice, then success -> retry with backoff recovers.
   let calls = 0;
   global.window.fetch = async () => { calls++; return calls <= 2 ? resp({ status: 503 }) : resp({ json: fixture }); };
@@ -171,21 +213,39 @@ function renderCards(products) {
     && mixedResults.includes('3 categories failed') && mixedResults.includes(refused + ' (×2)')
     && mixedResults.includes(noData) && mixedResults.split(refused).length === 2 && mixedResults.split(noData).length === 2);
 
-  console.log('== 6. range controls keep the active input in place ==');
-  const handlers = {}, labels = { depthv: {}, minDiscv: {}, maxPricev: {} }, rangeStore = {};
-  let renders = 0;
+  console.log('== 6. numeric limits and scan depth keep the active control in place ==');
+  const handlers = {}, rangeStore = { minDisc: 0, discountBands: [50, 80], tg: { minDisc: 60 } };
+  let renders = 0, writes = 0;
   const rangeState = { shown: 120 };
   const eventCode = src.slice(src.indexOf("  root.addEventListener('input'"), src.indexOf("  root.addEventListener('click'"));
   new Function('root', 'S', 'P', 'store', 'save', 'render', '$inr', eventCode)(
-    { addEventListener: (name, fn) => { handlers[name] = fn; }, getElementById: id => labels[id] },
-    rangeState, { locInput: () => false }, rangeStore, () => {}, () => { renders++; }, n => '₹' + n);
-  for (const [key, values, label] of [['depth', [2, 4], 4], ['minDisc', [10, 35], '35%'], ['maxPrice', [100, 200], '₹200']]) {
-    const before = renders;
+    { addEventListener: (name, fn) => { handlers[name] = fn; } },
+    rangeState, { locInput: () => false }, rangeStore, () => { writes++; }, () => { renders++; }, n => '₹' + n);
+  for (const [key, partial, invalid] of [['minDisc', '10', '101'], ['tgMin', '80', '800']]) {
+    const before = writes, previous = key === 'minDisc' ? rangeStore.minDisc : rangeStore.tg.minDisc;
+    const target = { dataset: { in: key }, value: partial, validity: { valid: true } };
+    handlers.input({ target });
+    target.value = invalid;
+    target.validity.valid = false;
+    handlers.input({ target });
+    handlers.change({ target });
+    check(key + ' rejects an invalid edit without committing partial digits or clearing bands',
+      writes === before && (key === 'minDisc' ? rangeStore.minDisc : rangeStore.tg.minDisc) === previous
+      && rangeStore.discountBands.join() === '50,80');
+  }
+  for (const [key, values] of [['depth', [2, 4]], ['minDisc', [10, 35]], ['maxPrice', [100, 200]]]) {
+    const before = renders, previous = rangeStore[key];
     for (const value of values) handlers.input({ target: { dataset: { in: key }, value: String(value) } });
-    check(key + ' updates while dragging without re-rendering', renders === before && rangeStore[key] === values[1] && labels[key + 'v'].textContent === label);
-    handlers.change({ target: { dataset: { in: key }, value: String(values[1]) } });
+    if (key === 'minDisc') check('minDisc keeps the previous filter until commit', renders === before && rangeStore[key] === previous);
+    else check(key + ' updates without re-rendering on input', renders === before && rangeStore[key] === values[1]);
+    handlers.change({ target: { dataset: { in: key }, value: String(values[1]), validity: { valid: true } } });
     check(key + ' renders only if it changes deal filters', renders === before + (key === 'depth' ? 0 : 1));
   }
+  check('a valid minDisc commit saves the new minimum and replaces the selected bands',
+    rangeStore.minDisc === 35 && !rangeStore.discountBands.length);
+  const beforeAlert = writes;
+  handlers.change({ target: { dataset: { in: 'tgMin' }, value: '75', validity: { valid: true } } });
+  check('a valid tgMin commit saves the new alert minimum', rangeStore.tg.minDisc === 75 && writes === beforeAlert + 1);
 
   const filterStart = src.indexOf('  const DISCOUNT_TIERS');
   const filterEnd = src.indexOf('  // ───────────────────────── UI', filterStart);
@@ -255,6 +315,23 @@ function renderCards(products) {
   click('priceband', 'under50');
   click('resetfilters');
   check('reset clears the saved price band after reload', ids(loadPrices()) === 'a,b,c,d');
+  const multiDeals = loadPrices();
+  click('discount', '50');
+  click('discount', '70');
+  check('non-adjacent discount bands match either band but exclude the gap',
+    ids(multiDeals) === 'a,c,d' && ids(loadPrices()) === 'a,c,d');
+  click('priceband', 'under100');
+  click('priceband', 'under200');
+  check('multiple price bands combine with multiple discount bands', ids(loadPrices()) === 'a,c,d');
+  const multiFacets = loadPrices();
+  click('category', 'Staples');
+  check('one category restricts results', ids(multiFacets) === 'a');
+  click('category', 'Drinks');
+  check('a second category expands results without resetting discounts or price', ids(multiFacets) === 'a,c,d');
+  click('discount', '70');
+  check('a selected discount band can be toggled off without clearing others', ids(multiFacets) === 'd');
+  click('discount', '');
+  check('Any discount clears all selected bands', ids(multiFacets) === 'a,b,c,d');
 
   console.log('== 7. highest-discount fixture: 85-95% off items render, highest first ==');
   const hd = JSON.parse(fs.readFileSync(path.join(ROOT, 'fixtures/sample-high-discount.json'), 'utf8'));

@@ -1,6 +1,6 @@
 # PriceDrop Hunter for Amazon Now — v2
 
-Scans the Amazon Now categories and keywords you pick and shows the biggest discounts, then the best deals of each group. It runs in your own browser as a bookmarklet or userscript. Nothing is uploaded and there is no account.
+Find the biggest discounts across Amazon Now or scan the categories you pick. It runs in your own browser as a bookmarklet or userscript. Nothing is uploaded and there is no account.
 
 **Live page:** https://satyamraj.in/Amazon-Now-Deals/
 
@@ -52,11 +52,11 @@ The browser tool already had what a plain deal list doesn't, and v2 keeps all of
 
 ## Use
 
-Pick categories in the picker, press Scan, and watch deals arrive — up to 4 categories fetch in parallel with a progress bar. Items are deduped across pages and categories. Press **Self-test** in the sidebar any time to check the parser without scanning.
+Open the tool on Amazon Now and click **Fetch top discounts** to search across the store. **Best deals** ranks fetched products by percentage off, highest first. For a focused scan, click **Scan categories** on the start screen or in **Tools**, then pick the categories to check. Items are deduped across pages and categories. Press **Self-test** in Tools to check the parser without scanning.
 
-Use the filters above the cards to combine a category, discount tier and price band. In **All deals**, choose a unit and sort by **Unit price** to compare packs on the same basis. Open **Tools** for custom price and discount limits, exports, and the self-test.
+Select any combination of discount bands, price bands, and available categories above the cards. A deal can match any choice within each filter, but must match all active filters. **Reset filters** clears refinements. In **All deals**, choose a unit and sort by **Unit price** to compare packs on the same basis. Open **Tools** for custom limits and exports.
 
-Keyboard shortcuts: `/` search, `S` scan or stop, `Esc` close.
+Keyboard shortcuts: `/` search, `S` fetch top discounts or stop, `Esc` close.
 
 ## Telegram alerts (browser)
 
@@ -85,14 +85,68 @@ Local run: `cp .env.example .env`, then `node bot/run.js --dry-run` (prints, sen
 
 A session cookie works like your password for that site. Keep it only in GitHub **Secrets** or your local `.env` (already in `.gitignore`), never in a commit or an issue. If one ever leaks, log out of all devices on Amazon to cancel it. Cookies expire; when the bot reports that Amazon refused the session, copy a fresh one.
 
+## Public Telegram bot (server)
+
+Run a second bot that anyone can use free of charge. Share its `https://t.me/YOUR_BOT_USERNAME` link. Users open a private chat and send:
+
+| Command | What it does |
+| --- | --- |
+| `/start` | Subscribe or resume personalized alerts. |
+| `/top` | Get up to 10 matching deals, highest discount first. No subscription required. |
+| `/setmin 60` | Change the minimum discount (whole percentage from 0 to 100). |
+| `/categories` | Pick several categories with buttons. No selection means all categories. |
+| `/stop` | Pause alerts without losing preferences. |
+
+### Setup
+
+1. Create a bot with `@BotFather`. Use a separate token if you also run the scheduled GitHub Actions bot. Run only **one** public bot instance per token. Long polling needs outbound HTTPS; no public web port or webhook is required.
+2. Copy `.env.example` to `.env` and restrict it with `chmod 600 .env`. Set `TELEGRAM_BOT_TOKEN`, `AMAZON_COOKIE`, and `AMAZON_BRAND_ID` using the owner’s Amazon Now session as above. Leave `TELEGRAM_CHAT_ID` blank for the public bot. Do not share the owner’s Amazon cookie with users.
+3. With Node.js 22+, run `npm start` (no dependencies to install). Send `/top` to confirm the host can read Amazon Now before sharing the link.
+
+The bot scans once for everyone, every 30 minutes by default (`BOT_SCAN_MINUTES`, minimum 5). `GROUPS`, `PAGES`, and `MAX_WORKERS` have the same meaning as for the scheduled scanner. Alerts send up to five new matching products per subscriber per scan and remember the last 2,000 products sent per chat. State is stored in `data/subscribers.json` unless `BOT_STATE_FILE` is set. Keep this file private, back it up, and put it on persistent storage. All deals reflect **the owner’s delivery area**, not each user's address. If Amazon rejects the host or the cookie expires, the bot cannot fetch deals until the session works on that host.
+
+### Keep it running
+
+**Docker** (named volume preserves subscribers on rebuild):
+
+```sh
+docker build -t amazon-now-bot .
+docker run -d --name amazon-now-bot --restart unless-stopped \
+  --env-file .env -v amazon-now-state:/app/data amazon-now-bot
+```
+
+**systemd**: Put the repo in e.g. `/opt/amazon-now-deals`, readable by a dedicated unprivileged user that can also write to its `data/` directory. Save this as `/etc/systemd/system/amazon-now-bot.service`, substituting your user, repo, and absolute Node.js path:
+
+```ini
+[Unit]
+Description=Amazon Now public Telegram bot
+After=network-online.target
+
+[Service]
+User=amazonbot
+WorkingDirectory=/opt/amazon-now-deals
+ExecStart=/usr/bin/node bot/server.js
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Run `sudo systemctl daemon-reload && sudo systemctl enable --now amazon-now-bot`.
+
+**PM2**: From the repo, run `pm2 start bot/server.js --name amazon-now-bot`, then `pm2 startup` (follow its instructions) and `pm2 save`.
+
+**No-cost host options**: use an always-on computer you already own, or check for an always-on cloud VM free tier, such as Oracle Cloud Always Free where available. Check limits, availability, and persistent disk terms before choosing one. Sleeping web-service tiers and GitHub Actions aren’t suitable for a continuously polling bot. No deployment is performed by this repo; the host and credentials are yours.
+
 ## How it gets data
 
-Uses the `tez/browse` JSON endpoints the Amazon Now pages use (`category` / `merch` / `searchByKeyword`, with your Brand ID and session), from your signed-in tab — plus the `/s?i=amazontez` search page as a fallback when the JSON endpoint returns nothing for a keyword. Requests retry with backoff on HTTP 429/503.
+**Fetch top discounts** pages through Amazon Now's store-scoped `/s?i=amazontez` search with `s=pct-off-with-tax`. It requests up to 15 pages, stops at the last or a repeated page, and sorts the parsed products locally. **Scan categories** still uses the `tez/browse` JSON endpoints (`category` / `merch` / `searchByKeyword`) with your Brand ID and session, and falls back to HTML search when a keyword returns empty JSON. Requests retry with backoff on HTTP 429/503.
 
 ## Troubleshooting
 
 - **Blank results / "0 products":** read the message under the checklist — it names the cause. Sign in to Amazon, open amazon.in/tez/browse/home so your Amazon Now address and Brand ID are set, then scan again.
-- **Robot check / 503:** Amazon showed a check or a rush-hour error page. Open amazon.in normally, complete any check, wait a few minutes, and retry. This is Amazon throttling, not an empty deal list.
+- **Robot check / 503:** Amazon did not return product results for your session. Open Amazon Now normally and confirm it works with your signed-in session and delivery address before retrying.
 - **Only some categories empty:** that aisle may genuinely have no deals at your minimum discount — lower it, or pick fewer categories for a faster scan (98 aisles × 2 pages takes a while).
 - **Telegram test fails in the bookmarklet:** install the userscript; some shops block bookmarklets from calling Telegram.
 - **Bot run fails with `Missing settings: …`:** the named secret is not set in your fork — add it under Settings → Secrets and variables → Actions.

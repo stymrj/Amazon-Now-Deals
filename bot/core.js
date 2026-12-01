@@ -84,27 +84,16 @@ function thresholds(env) {
   return map;
 }
 
-async function run(platform, argv = process.argv.slice(2)) {
-  loadEnv(path.join(ROOT, '.env'));
-  const env = process.env;
-  const fetch = platform.fetch || globalThis.fetch;
-  const dry = argv.includes('--dry-run') || env.DRY_RUN === 'true';
-  const jsonMode = argv.includes('--json');
-  const token = env.TELEGRAM_BOT_TOKEN, chat = env.TELEGRAM_CHAT_ID;
-  if (!jsonMode && !dry && (!token || !chat)) {
-    console.error('TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not set. See README → Telegram bot.');
-    return 1;
-  }
-  const missing = (platform.required || []).filter(k => !env[k]);
-  if (missing.length) { console.error('Missing settings: ' + missing.join(', ') + '. See README → Telegram bot.'); return 1; }
-
-  const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8'));
+function catalogGroups(cfg, env) {
   const only = String(env.GROUPS || '').split(',').map(s => s.trim()).filter(Boolean);
+  return cfg.groups.filter(g => !only.length || only.includes(g.id));
+}
+
+async function scanCatalog(platform, cfg, env, { fetch = platform.fetch || globalThis.fetch, log = console.log } = {}) {
   const per = thresholds(env), base = +env.MIN_DISCOUNT || 0;
   const pages = Math.max(1, Math.min(5, +env.PAGES || cfg.pages || 1));
   const jobs = [];
-  for (const g of cfg.groups) {
-    if (only.length && !only.includes(g.id)) continue;
+  for (const g of catalogGroups(cfg, env)) {
     const min = per[g.id] || base || g.minDiscount || cfg.minDiscount || 60;
     for (const sub of g.subs) jobs.push({ g, sub, min });
   }
@@ -119,18 +108,42 @@ async function run(platform, argv = process.argv.slice(2)) {
       let items;
       try { items = await platform.fetchPage(job, page, ctx, offset); }
       catch (e) {
-        if (e.blocked) blocked = e.message; else { failed++; console.log(`  ! ${job.g.name} › ${job.sub[1]}: ${e.message}`); }
+        if (e.blocked) blocked = e.message; else { failed++; log(`  ! ${job.g.name} › ${job.sub[1]}: ${e.message}`); }
         return;
       }
-      for (const p of items) { if (!found.has(p.id) || job.min < found.get(p.id).min) found.set(p.id, Object.assign(p, { min: job.min })); }
+      for (const p of items) {
+        const previous = found.get(p.id);
+        const groups = previous?.groups || new Set();
+        groups.add(job.g.id);
+        if (!previous || job.min < previous.min) found.set(p.id, Object.assign(p, { min: job.min, groups }));
+      }
       if (items.more === false || (!items.length && items.more !== true)) break;
       offset = items.nextOffset ?? offset + pageSize;
       // Only stores that return results sorted by discount can stop early.
       if (platform.sortedByDiscount && items.length && (items.length < pageSize || items[items.length - 1].disc < job.min)) break;
     }
   });
+  return { found, failed, blocked, aisleCount: jobs.length };
+}
+
+async function run(platform, argv = process.argv.slice(2)) {
+  loadEnv(path.join(ROOT, '.env'));
+  const env = process.env;
+  const fetch = platform.fetch || globalThis.fetch;
+  const dry = argv.includes('--dry-run') || env.DRY_RUN === 'true';
+  const jsonMode = argv.includes('--json');
+  const token = env.TELEGRAM_BOT_TOKEN, chat = env.TELEGRAM_CHAT_ID;
+  if (!jsonMode && !dry && (!token || !chat)) {
+    console.error('TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not set. See README → Telegram bot.');
+    return 1;
+  }
+  const missing = (platform.required || []).filter(k => !env[k]);
+  if (missing.length) { console.error('Missing settings: ' + missing.join(', ') + '. See README → Telegram bot.'); return 1; }
+
+  const cfg = require('./config.json');
+  const { found, failed, blocked, aisleCount } = await scanCatalog(platform, cfg, env);
   if (blocked) console.error('Stopped: ' + blocked);
-  console.log(`Scanned ${jobs.length} aisles · ${found.size} products${failed ? ` · ${failed} failed` : ''}`);
+  console.log(`Scanned ${aisleCount} aisles · ${found.size} products${failed ? ` · ${failed} failed` : ''}`);
   // --json feed mode (subscriber-bot digest): emit the top deals as one JSON
   // object and exit. No Telegram send, no state/dedupe write, no digest-date
   // gating — the feed is a snapshot of today's scan, not an alert stream.
@@ -148,7 +161,7 @@ async function run(platform, argv = process.argv.slice(2)) {
     console.log(JSON.stringify({ store: platform.label, generatedAt: new Date().toISOString(), deals }));
     return 0;
   }
-  if (!found.size) return blocked || failed === jobs.length ? 1 : 0;
+  if (!found.size) return blocked || failed === aisleCount ? 1 : 0;
 
   const stateFile = path.join(ROOT, 'data', 'state.json');
   let st = {};
@@ -192,4 +205,4 @@ async function run(platform, argv = process.argv.slice(2)) {
   return 0;
 }
 
-module.exports = { run, price, sleep, esc, brandOf, compose };
+module.exports = { run, price, sleep, esc, brandOf, compose, loadEnv, catalogGroups, scanCatalog };

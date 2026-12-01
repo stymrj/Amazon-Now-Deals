@@ -1,0 +1,5 @@
+*
+!package.json
+!bot/
+!bot/*.js
+!bot/config.json

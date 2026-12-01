@@ -42,7 +42,7 @@ module.exports = {
       const r = await fetch(url, { headers: { accept: 'application/json', 'user-agent': UA, referer: 'https://www.amazon.in/tez/browse/home', cookie: env.AMAZON_COOKIE } });
       if (r.status === 429 || r.status === 503) { await sleep(4000 * (a + 1)); continue; }
       if (r.status === 401 || r.status === 403) throw Object.assign(new Error(`Amazon refused the session (HTTP ${r.status}). Refresh AMAZON_COOKIE.`), { blocked: true });
-      if (!r.ok) return [];
+      if (!r.ok) throw new Error(`Amazon returned HTTP ${r.status}.`);
       const ct = r.headers.get('content-type') || '';
       if (ct.indexOf('json') < 0) throw Object.assign(new Error('Amazon returned a web page instead of data (signed out or a robot check). Refresh AMAZON_COOKIE.'), { blocked: true });
       const data = await r.json();
