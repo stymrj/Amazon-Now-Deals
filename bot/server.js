@@ -9,6 +9,7 @@ const config = require('./config.json');
 const ROOT = path.join(__dirname, '..');
 const HELP = 'Commands:\n/top — show current deals\n/setmin <0–100> — set your minimum discount\n/categories — choose categories\n/stop — pause alerts\n/start — resume alerts';
 const MAX_SEEN = 2000;
+const OFFSET_MAX_IDLE_MS = 5 * 86_400_000;
 
 function readState(file) {
   try {
@@ -166,12 +167,14 @@ function createBot({
   }
 
   async function pollOnce() {
-    const updates = await telegram('getUpdates', { offset: state.offset, timeout: 30, allowed_updates: ['message', 'callback_query'] });
+    const offset = Date.now() - state.lastUpdateAt < OFFSET_MAX_IDLE_MS ? state.offset : 0;
+    const updates = await telegram('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'callback_query'] });
     for (const update of updates) {
       if (signal?.aborted) break;
       try { await handle(update); }
       catch { warn('Telegram update could not be processed.'); }
       state.offset = update.update_id + 1;
+      state.lastUpdateAt = Date.now();
       save();
     }
   }

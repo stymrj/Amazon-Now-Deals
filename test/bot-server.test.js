@@ -46,7 +46,7 @@ function fixture(t) {
     assert.equal(target.origin, 'https://api.telegram.org');
     const method = target.pathname.split('/').at(-1), data = JSON.parse(options.body);
     calls.push({ method, ...data });
-    return Response.json({ ok: true, result: method === 'getUpdates' ? updates.splice(0) : true });
+    return Response.json({ ok: true, result: method === 'getUpdates' ? updates.filter(update => update.update_id >= data.offset) : true });
   };
   const store = { ...platform,
     fetchPage: (job, page, ctx, offset) => platform.fetchPage(job, page, { ...ctx, sleep: async () => {} }, offset)
@@ -58,6 +58,7 @@ function fixture(t) {
       id: String(id), from: { id }, data: 'cat:' + data, message: { chat: chat(id), message_id: 7 }
     } }),
     block: () => { blocked = true; },
+    seed: state => fs.writeFileSync(stateFile, JSON.stringify(state)),
     messages: id => calls.filter(c => c.method === 'sendMessage' && c.chat_id === id).map(c => c.text),
     saved: () => JSON.parse(fs.readFileSync(stateFile, 'utf8')),
     calls, requests, warnings
@@ -77,7 +78,9 @@ test('long polling saves validated commands and keeps a multi-select category ke
   await bot.pollOnce();
   assert.deepEqual(f.warnings, []);
   assert.equal(f.calls[0].timeout, 30);
-  assert.deepEqual(f.saved(), { offset: 9, users: { 1: { active: true, min: 80, categories: ['pantry', 'snacks'], seen: [] } } });
+  const { lastUpdateAt, ...saved } = f.saved();
+  assert.ok(lastUpdateAt > 0);
+  assert.deepEqual(saved, { offset: 9, users: { 1: { active: true, min: 80, categories: ['pantry', 'snacks'], seen: [] } } });
   assert.match(f.messages(1)[0], /configured delivery area/);
   assert.match(f.messages(1)[2], /whole percentage from 0 to 100/);
   const markup = f.calls.filter(c => c.method === 'editMessageReplyMarkup').at(-1).reply_markup;
@@ -125,4 +128,17 @@ test('a rejected Amazon session produces a helpful /top reply instead of fake em
   await f.bot().pollOnce();
   assert.match(f.messages(1).at(-1), /temporarily unavailable/);
   assert.deepEqual(f.warnings, []);
+});
+
+test('long polling accepts a lower update ID after a week of inactivity', async t => {
+  const f = fixture(t);
+  f.seed({ offset: 500, lastUpdateAt: Date.now() - 7 * 86_400_000, users: {} });
+  f.command(1, '/start');
+  const bot = f.bot();
+  await bot.pollOnce();
+  assert.equal(f.calls[0].offset, 0);
+  assert.equal(f.saved().users[1].active, true);
+  await bot.pollOnce();
+  assert.equal(f.calls.at(-1).offset, 2);
+  assert.equal(f.messages(1).length, 1);
 });
