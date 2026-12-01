@@ -6,7 +6,15 @@
  */
 (function () {
   'use strict';
-  if (window.__ANR__) { window.__ANR__.toggle(); return; }
+  const BUILD = { version: '2.2.0', baseCommit: '2480aa4' };
+  const previous = window.__ANR__;
+  if (previous?.build?.version === BUILD.version && previous.build.baseCommit === BUILD.baseCommit) { previous.toggle(); return; }
+  if (previous?.destroy) previous.destroy();
+  else if (previous) {
+    previous.hide?.();
+    document.getElementById('fkm-host')?.remove();
+    for (const el of document.body.children) if (el.shadowRoot?.querySelector('.f[title^="Open PriceDrop Hunter"]')) { el.remove(); break; }
+  }
   // The page's own window (a userscript sandbox wraps `window`).
   const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
@@ -69,23 +77,31 @@
     if (ct && ct.indexOf('json') < 0) return 'Amazon returned a web page instead of data (signed out or a robot check). Open amazon.in normally, complete any check, then retry.';
     return 'Amazon returned HTTP ' + status + ' instead of deal data.';
   }
-  function detectBrandId() {
+  function detectBrandId(report) {
+    const found = (id, source) => { if (report) Object.assign(report, { id, source }); return id; };
     try {
-      const v = sessionStorage.getItem('__aznowBrandId'); if (v) return v;
       const q = new URLSearchParams(location.search);
       const qp = q.get('qcbrand') || q.get('brandId') || q.get('almBrandId');
-      if (qp) return qp;
+      if (qp) return found(qp, 'page URL');
       const link = document.querySelector('a[href*="brandId="], a[href*="qcbrand="], a[href*="almBrandId="]');
-      if (link) { const m = link.href.match(/(?:brandId|qcbrand|almBrandId)=([^&]+)/); if (m && m[1]) return m[1]; }
+      if (link) { const m = link.href.match(/(?:brandId|qcbrand|almBrandId)=([^&]+)/); if (m && m[1]) return found(m[1], 'page link'); }
       const scripts = document.querySelectorAll('script[type="a-state"]');
-      for (const sc of scripts) { try { const parsed = JSON.parse(sc.textContent || ''); if (parsed && parsed.almBrandId) return parsed.almBrandId; } catch (e) { /* not JSON */ } }
+      for (const sc of scripts) { try { const parsed = JSON.parse(sc.textContent || ''); if (parsed && parsed.almBrandId) return found(parsed.almBrandId, 'page state'); } catch (e) { /* not JSON */ } }
       const hm = document.documentElement.innerHTML.match(/almBrandId['"&:=\s]+([A-Za-z0-9_-]{8,14})/);
-      if (hm && hm[1]) return hm[1];
+      if (hm && hm[1]) return found(hm[1], 'page HTML');
+      const v = sessionStorage.getItem('__aznowBrandId'); if (v) return found(v, 'session cache');
       return '';
     } catch (e) { return ''; }
   }
-  function brandId() {
-    const bid = detectBrandId() || store.brandId;
+  function deliveryInfo() {
+    const label = document.querySelector('#glow-ingress-line2')?.textContent?.trim() || '';
+    const pincode = label.match(/\b[1-9]\d{5}\b/)?.[0] || '';
+    return { pincode };
+  }
+  function brandId(report) {
+    const detected = detectBrandId(report);
+    const bid = detected || store.brandId;
+    if (report && !detected) Object.assign(report, { id: bid || '', source: bid ? 'manual setting' : 'not found' });
     if (bid) {
       try { sessionStorage.setItem('__aznowBrandId', bid); } catch (e) { /* storage unavailable */ }
     }
@@ -126,20 +142,62 @@
     return keys.every(key => requested.searchParams.get(key) === received.searchParams.get(key));
   }
   const UNSCOPED_RESULTS = 'Amazon returned results outside the requested Amazon Now scope. Check your Amazon Now delivery address and scan again.';
+  function diagnosticUrl(value) {
+    try {
+      const url = new URL(value);
+      if (url.origin !== 'https://www.amazon.in') return url.origin;
+      if (!/^\/(?:s|tez\/browse\/(?:category|merch|searchByKeyword))$/.test(url.pathname)) return url.origin + '/[other page]';
+      for (const key of [...url.searchParams.keys()]) {
+        if (key === 'k' || key === 'keyword') url.searchParams.set(key, '[redacted]');
+        else if (!['i', 'srs', 'bbn', 'rh', 's', 'almBrandId', 'brandId', 'dc', 'page', 'offset', 'nodeId', 'spellCorrectionDisabled'].includes(key)) url.searchParams.delete(key);
+      }
+      return url.href;
+    } catch { return null; }
+  }
+  function traceRequest(ctl, url) {
+    const start = performance.now();
+    const entry = { url: diagnosticUrl(url), status: null, finalUrl: null, ms: 0, bytes: null, cardsFound: 0, kept: 0, dropped: 0, why: '' };
+    ctl.debug?.requests.push(entry);
+    return {
+      async fetch() {
+        const response = await W.fetch(url, { credentials: 'include', ...(ctl.controller ? { signal: ctl.controller.signal } : {}) });
+        entry.status = response.status;
+        entry.finalUrl = diagnosticUrl(response.url);
+        const size = response.headers.get('content-length');
+        if (size !== null && /^\d+$/.test(size)) entry.bytes = Number(size);
+        return response;
+      },
+      bytes(text) {
+        if (entry.bytes === null) entry.bytes = new TextEncoder().encode(text).length;
+      },
+      html(text, kept) {
+        text = text || '';
+        this.bytes(text);
+        if (!kept && ctl.debug && ctl.debug.firstEmptyHtml === null) {
+          ctl.debug.firstEmptyHtml = { url: entry.url, preview: (text.slice(0, 2048).match(/<\/?[a-z][a-z\d-]*(?=[\s/>])/gi) || []).map(tag => tag + '>').join('') };
+        }
+      },
+      count(found, kept, why = '') { Object.assign(entry, { cardsFound: found, kept, dropped: found - kept, why }); },
+      end(why) { entry.ms = Math.round(performance.now() - start); if (why) entry.why = why; }
+    };
+  }
   async function fetchPage(job, page, ctl, offset = (page - 1) * (job.kind === 'cat' ? 1 : 10)) {
-    const bid = brandId();
+    const bid = ctl.debug?.brand.id ?? brandId();
     if (!bid) {
       return pageResult([], false, 'No Brand ID found. Open amazon.in/tez/browse/home so your Amazon Now address and brand ID are set, then scan again.');
     }
     if (job.kind === 'top') return fetchSearchPage(job, page, ctl, bid);
     const url = job.kind === 'kw'
       ? 'https://www.amazon.in/tez/browse/searchByKeyword?keyword=' + encodeURIComponent(job.q) + '&brandId=' + encodeURIComponent(bid) + '&offset=' + offset + '&spellCorrectionDisabled=false'
-      : 'https://www.amazon.in/tez/browse/' + (job.merch ? 'merch' : 'category') + '?nodeId=' + job.node + '&brandId=' + bid + '&offset=' + offset;
+      : 'https://www.amazon.in/tez/browse/' + (job.merch ? 'merch' : 'category') + '?nodeId=' + job.node + '&brandId=' + encodeURIComponent(bid) + '&offset=' + offset;
     for (let a = 0; a < 4; a++) {
       if (ctl.stop) throw new Error('stopped');
+      const trace = traceRequest(ctl, url);
       try {
-        const r = await W.fetch(url, { credentials: 'include' });
+        const r = await trace.fetch();
         if (r.status === 429 || r.status >= 500) {
+          if ((r.headers.get('content-type') || '').includes('html')) trace.html(await r.text(), 0);
+          trace.end('HTTP ' + r.status);
           if (a === 3) {
             if (r.status === 429) ctl.limited = true;
             return pageResult([], false, classifyFetchError(r.status, ''));
@@ -150,12 +208,19 @@
         // Signed out or no Amazon Now location: Amazon answers 204, or a sign-in /
         // robot-check page instead of data. Surface that instead of a blank grid.
         if (!r.ok || r.status === 204 || (r.headers.get('content-type') || '').indexOf('json') < 0) {
+          if ((r.headers.get('content-type') || '').includes('html')) trace.html(await r.text(), 0);
+          trace.end('HTTP ' + r.status + ' or unexpected content type');
           return pageResult([], false, classifyFetchError(r.status, r.headers.get('content-type') || ''));
         }
-        if (!hasResponseScope(r, url)) return pageResult([], false, UNSCOPED_RESULTS);
-        const data = await r.json();
+        if (!hasResponseScope(r, url)) { trace.end('Final URL lost Amazon Now scope'); return pageResult([], false, UNSCOPED_RESULTS); }
+        const text = await r.text();
+        trace.bytes(text);
+        const data = JSON.parse(text);
         const tez = (data?.response || data)?.data;
-        const items = extract(job.kind === 'cat' ? tez?.widgets?.flatMap(widget => widget.data?.products || []) : data, job.g.name + ' › ' + job.name);
+        const products = job.kind === 'cat' ? tez?.widgets?.flatMap(widget => widget.data?.products || []) || [] : null;
+        const items = extract(products || data, job.g.name + ' › ' + job.name);
+        trace.count(products?.length ?? items.length, items.length, products?.length > items.length ? 'Invalid or duplicate widget products' : '');
+        trace.end();
         const meta = tez?.metadata;
         const next = Number(meta?.nextOffset);
         const nextOffset = Number.isSafeInteger(next) && next > offset ? next : undefined;
@@ -165,7 +230,7 @@
           return Object.assign(await fetchSearchPage(searchJob, page, ctl, bid), { searchJob });
         }
         return Object.assign(pageResult(items, !!more), { nextOffset });
-      } catch (e) { if (a < 3) await sleep(700 * (a + 1)); }
+      } catch (e) { trace.end(ctl.stop ? 'Stopped' : 'Request or parsing failed'); if (a < 3 && !ctl.stop) await sleep(700 * (a + 1)); }
     }
     return pageResult([], false, 'Could not read deal data from Amazon. Check your connection and try again.');
   }
@@ -191,24 +256,36 @@
   async function fetchSearchPage(job, page, ctl, bid) {
     const url = buildSearchUrl(job, page, bid);
     for (let a = 0; a < 4 && !ctl.stop; a++) {
+      const trace = traceRequest(ctl, url);
       try {
-        const r = await W.fetch(url, { credentials: 'include' });
-        if (r.status === 503 && /do not support your session or client/i.test(await r.text())) {
+        const r = await trace.fetch();
+        const body = r.status === 503 ? (await r.text()) || '' : null;
+        if (body !== null) trace.html(body, 0);
+        if (body !== null && /do not support your session or client/i.test(body)) {
+          trace.end('Unsupported session (HTTP 503)');
           return pageResult([], false, classifyFetchError(r.status, ''));
         }
         if (a < 3 && (r.status === 429 || r.status >= 500)) {
+          trace.end('HTTP ' + r.status);
           await sleep((r.status === 429 || r.status === 503 ? 4000 : 2000) * (a + 1));
           continue;
         }
         if (!r.ok || r.status === 204) {
+          if (body === null && (r.headers.get('content-type') || '').includes('html')) trace.html(await r.text(), 0);
+          trace.end('HTTP ' + r.status);
           if (r.status === 429) ctl.limited = true;
           return pageResult([], false, classifyFetchError(r.status, ''));
         }
-        if (!hasResponseScope(r, url)) return pageResult([], false, UNSCOPED_RESULTS);
-        const { items, error, doc, cards, notNow } = extractFromSearchHtml(await r.text(), job.name, bid);
+        const text = await r.text();
+        if (!hasResponseScope(r, url)) { trace.html(text, 0); trace.end('Final URL lost Amazon Now scope'); return pageResult([], false, UNSCOPED_RESULTS); }
+        const { items, error, doc, cards, notNow, fallback } = extractFromSearchHtml(text, job.name, bid);
+        trace.html(text, items.length);
+        const found = cards?.length || 0;
+        trace.count(found, items.length, error ? 'Amazon error page' : found > items.length ? 'Missing Amazon Now marker, sponsored, duplicate or incomplete' : '');
+        trace.end();
         if (error) return pageResult(items, false, error);
-        return Object.assign(pageResult(items, hasNextSearchPage(doc, page + 1, cards.length)), { cards, notNow });
-      } catch (e) { if (a < 3) await sleep(700 * (a + 1)); }
+        return Object.assign(pageResult(items, hasNextSearchPage(doc, page + 1, cards.length)), { cards, notNow, fallback });
+      } catch (e) { trace.end(ctl.stop ? 'Stopped' : 'Request or parsing failed'); if (a < 3 && !ctl.stop) await sleep(700 * (a + 1)); }
     }
     return pageResult([], false, 'Could not read deal data from Amazon. Check your connection and try again.');
   }
@@ -236,6 +313,8 @@
       return jobs;
     },
     fetchPage,
+    brandId,
+    deliveryInfo,
     locCheck: () => brandId() ? true : null,
     locUI: (st, e) => `<label class="row" style="margin-bottom:8px"><span>Brand ID</span><input class="fld" style="width:150px" data-in="brandId" placeholder="auto-detect" value="${e(st.brandId)}"></label>`,
     locInput: (k, v) => { if (k === 'brandId') { store.brandId = v.trim().slice(0, 64); try { if (store.brandId) sessionStorage.setItem('__aznowBrandId', store.brandId); else sessionStorage.removeItem('__aznowBrandId'); } catch (e) { /* storage unavailable */ } save(); return true; } return false; }
@@ -265,7 +344,7 @@
       const m = String(t || '').match(/\d+(?:,\d+)*(?:\.\d+)?/);
       return m ? Number(m[0].replace(/,/g, '')) : null;
     };
-    const out = [], seen = new Set(), unverified = new Set();
+    const out = [], seen = new Set(), unverified = new Map();
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const searchCards = doc.querySelectorAll('div[data-asin]:not([data-asin=""])[data-component-type="s-search-result"]');
     const cards = searchCards.length ? searchCards : doc.querySelectorAll('div[data-asin]:not([data-asin=""])');
@@ -278,16 +357,17 @@
       const offer = card.querySelector('[data-csa-c-price-to-pay][data-csa-c-strike-through-price]') || card.querySelector('[data-csa-c-price-to-pay]');
       const sell = num(offer?.getAttribute('data-csa-c-price-to-pay')) ?? num(card.querySelector('.a-price:not([data-a-strike]) .a-offscreen')?.textContent);
       if (sell === null) continue;
-      if (!amazonNowCard(card, asin, bid)) { unverified.add(asin); continue; }
       const mrp = num(offer?.getAttribute('data-csa-c-strike-through-price')) ?? num(card.querySelector('.a-price[data-a-strike] .a-offscreen')?.textContent) ?? sell;
       let disc = mrp > sell ? Math.round((mrp - sell) / mrp * 100) : 0;
       if (!disc) disc = Number(card.textContent.match(/\((\d+)%\s*off\)/i)?.[1] || 0);
       const img = card.querySelector('img.s-image')?.getAttribute('src') || '';
+      const product = { id: asin, title, brand: guessBrand(title), price: sell, mrp, disc, save: mrp - sell, img, url: 'https://www.amazon.in/dp/' + asin, inStock: true, cat };
+      if (!amazonNowCard(card, asin, bid)) { unverified.set(asin, product); continue; }
       seen.add(asin);
       unverified.delete(asin);
-      out.push({ id: asin, title, brand: guessBrand(title), price: sell, mrp, disc, save: mrp - sell, img, url: 'https://www.amazon.in/dp/' + asin, inStock: true, cat });
+      out.push(product);
     }
-    return { items: out, error: null, doc, cards: Array.from(cards, card => card.getAttribute('data-asin')), notNow: unverified.size };
+    return { items: out, error: null, doc, cards: Array.from(cards, card => card.getAttribute('data-asin')), notNow: unverified.size, fallback: [...unverified.values()] };
   }
   // ── Built-in self-test (sidebar button + api.runSelfTest) ───────────────────
   // Pure: runs the parser over embedded fixtures and the error classifier, returns
@@ -367,7 +447,11 @@
     const { min, prices } = scanFilters(store);
     const jobs = top ? P.searchJobs(keyword, min, prices) : P.jobs(store).filter(job => mode !== 'deep' || job.kind === 'cat');
     if (!jobs.length) { toast('Pick at least one category'); return; }
-    S.scanning = true; S.ctl = { stop: false }; S.done = 0; S.errors = 0; S.fetched = 0; S.fetchErrors.clear(); S.total = jobs.length; S.startedAt = Date.now();
+    const debug = { brand: {}, requests: [], firstEmptyHtml: null };
+    if (P.brandId) P.brandId(debug.brand);
+    if (P.deliveryInfo) debug.delivery = P.deliveryInfo();
+    S.scanning = true; S.ctl = { stop: false, debug, controller: new AbortController() }; S.done = 0; S.errors = 0; S.fetched = 0; S.fetchErrors.clear(); S.total = jobs.length; S.startedAt = Date.now();
+    S.usingFallback = false;
     S.products.clear(); S.shown = 60; S.scanMode = mode;
     S.searchTerm = keyword;
     S.tab = 'best'; S.cat = ''; S.q = '';
@@ -397,7 +481,12 @@
           detail.notNow += items.notNow || 0;
           detail.parsed += items.length + (items.notNow || 0);
           S.fetched += items.length + (items.notNow || 0);
+          if (items.length && S.usingFallback) { S.products.clear(); S.usingFallback = false; }
           detail.kept += ingest(items);
+          if ((S.usingFallback || !S.products.size) && items.fallback?.length) {
+            ingest(items.fallback);
+            S.usingFallback = S.products.size > 0;
+          }
           scheduleRender();
           if (!items.more) { detail.stop = 'No next page'; break; }
           if (top && job.sort !== 'relevanceblender' && items.length && items.every(p => p.disc < min)) {
@@ -432,10 +521,11 @@
       if (!detail.stop) detail.stop = ctl.stop ? 'Stopped by you' : 'Rate limit stopped scan';
     }
     if (rq) { clearTimeout(rq); rq = 0; }
+    if (ctl.disposed) return;
     S.scanning = false; S.tried = true;
-    recordPrices();
+    if (!S.usingFallback) recordPrices();
     store.lastScan = Date.now(); save(); render();
-    notify();
+    if (!S.usingFallback) notify();
     if (!ctl.stop && !S.products.size && S.fetchErrors.size === 1) { toast(S.fetchErrors.keys().next().value); return; }
     toast(ctl.stop ? 'Scan stopped' : `Scan complete · ${S.products.size} products` + (S.errors ? ` · ${S.errors} failed` : ''));
   }
@@ -614,7 +704,10 @@ header{display:flex;align-items:center;gap:8px;padding:0 22px;height:62px;flex:n
 .hb .n{background:var(--ac);color:var(--on);border-radius:99px;padding:0 7px;font-size:11px;font-weight:800;line-height:18px}
 .dot{position:absolute;top:9px;right:9px;width:8px;height:8px;border-radius:50%;background:var(--mt);box-shadow:0 0 0 2px var(--hd)}
 .dot.on{background:#3ddc84}
-.prog{position:absolute;left:0;bottom:0;height:3px;background:var(--ac);transition:width .3s}
+.build-badge{display:inline-block;background:var(--sel);color:var(--pr);border-radius:99px;padding:2px 7px;font-size:10px;font-weight:700;white-space:nowrap}
+.delivery-line,.scan-progress{background:var(--sf);border-bottom:1px solid var(--bd);padding:6px 14px;color:var(--mt);font-size:12px;font-weight:650}
+.scan-progress{display:flex;align-items:center;gap:10px}.scan-progress progress{width:min(140px,30vw);height:8px;accent-color:var(--pr)}
+.scope-note{border:1px solid var(--bd);border-radius:8px;background:var(--sel);color:var(--tx);padding:10px 12px;margin:0 0 14px;font-size:13px}
 .body{flex:1;display:flex;min-height:0}
 aside{position:absolute;z-index:4;inset:0 auto 0 0;width:min(340px,90%);background:var(--sf);border-right:1px solid var(--bd);overflow:auto;padding:18px 16px 40px;display:flex;flex-direction:column;gap:18px;visibility:hidden;transform:translateX(-105%);transition:transform .2s}
 aside.open{visibility:visible;transform:none}
@@ -622,7 +715,7 @@ aside.open{visibility:visible;transform:none}
 aside h4{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.07em;margin-bottom:12px}
 aside h4 .i{color:var(--pr)}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
-.chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--bd);background:var(--sf);border-radius:99px;padding:5px 10px;font-size:12px;font-weight:650;white-space:nowrap}
+.chip{display:inline-flex;align-items:center;gap:5px;height:32px;border:1px solid var(--bd);background:var(--sf);border-radius:99px;padding:0 10px;font-size:12px;font-weight:650;white-space:nowrap}
 .chip:hover{border-color:var(--pr)}
 .chip.on{background:var(--sel);border-color:var(--pr);color:var(--pr)}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -632,7 +725,7 @@ aside h4 .i{color:var(--pr)}
 .stack{display:flex;flex-direction:column;gap:8px}
 input[type=checkbox]{accent-color:var(--pr);width:16px;height:16px}
 .sw{display:flex;gap:10px;align-items:center;cursor:pointer;font-weight:500}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--ac);color:var(--on);border-radius:8px;height:44px;font-weight:750;font-size:14px;width:100%}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--ac);color:var(--on);border-radius:8px;height:38px;font-weight:700;font-size:13px;width:100%}
 .btn:hover{filter:brightness(.95)}
 .btn.stop{background:var(--tx);color:var(--bg)}
 .btn.ghost{background:var(--sf);color:var(--tx);border:1px solid var(--bd);height:40px;font-size:13.5px;width:auto;padding:0 16px}
@@ -649,7 +742,7 @@ main{flex:1;overflow:auto;padding:22px clamp(14px,3vw,42px) 48px;min-width:0}
 .pagehead h1{font-size:clamp(23px,3vw,34px);letter-spacing:-.04em;line-height:1.18}
 .count{flex:none;border-radius:6px;padding:4px 9px;background:var(--sel);color:var(--pr);font-size:12px;font-weight:750}
 .refine{display:grid;gap:10px;background:var(--sf);border:1px solid var(--bd);border-radius:14px;padding:12px 14px;margin-bottom:18px;box-shadow:0 2px 6px rgba(16,25,38,.04)}
-.refine .label{font-size:11px;color:var(--mt);font-weight:750;letter-spacing:.035em;text-transform:uppercase}
+.facet .label{font-size:11px;color:var(--mt);font-weight:750;letter-spacing:.035em;text-transform:uppercase}
 .refinerow{display:flex;flex-wrap:wrap;align-items:center;column-gap:18px;row-gap:10px}
 .facet{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}
 .facetmenu{position:relative}
@@ -729,7 +822,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
 .check{max-width:520px;margin:40px auto;background:var(--sf);border:1px solid var(--bd);border-radius:20px;padding:24px}
 .check h3{font-size:19px;font-weight:800;margin-bottom:14px;letter-spacing:-.3px}
 .scan-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
-.scan-actions .btn{width:auto;padding:0 14px;height:40px}
+.scan-actions .btn,.refine .btn{width:auto;padding:0 14px}
 .scan-help{margin-top:16px;color:var(--mt);font-size:12px}
 .scan-help summary{cursor:pointer;padding:5px 0}
 .scan-details{margin:0 0 14px;padding:8px 12px;background:var(--sf);border:1px solid var(--bd);border-radius:10px;font-size:12px}
@@ -758,9 +851,9 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
 .ph{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 20px;border-bottom:1px solid var(--bd)}
 .ph b{display:block;font-size:18px;font-weight:800;letter-spacing:-.3px}.ph small{color:var(--mt);font-size:12.5px;font-weight:600}
 .ib.soft{background:var(--sf2);color:var(--tx)}.ib.soft:hover{background:var(--bd)}
-.pb{padding:18px 20px;overflow:auto}.pb .chip{padding:7px 13px;font-size:13px}
+.pb{padding:18px 20px;overflow:auto}
 .scan-fields{display:grid;gap:12px;margin-top:12px}.scan-fields .facet{align-items:center}.scan-fields .row{justify-content:flex-start;gap:8px}
-.pf{display:flex;gap:10px;padding:14px 20px calc(14px + env(safe-area-inset-bottom));border-top:1px solid var(--bd)}.pf .btn{flex:1;width:auto}.pf .btn.ghost{flex:0 0 auto;height:46px}
+.pf{display:flex;gap:10px;padding:14px 20px calc(14px + env(safe-area-inset-bottom));border-top:1px solid var(--bd)}.pf .btn{flex:1;width:auto;padding:0 14px}.pf .btn.ghost{flex:0 0 auto}
 .btn[disabled]{opacity:.45;pointer-events:none}
 .tgb .dot{top:7px;right:7px}
 .tgt{display:flex;align-items:center;gap:12px}
@@ -877,6 +970,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
   <label class="sw" style="margin-top:10px"><input type="checkbox" data-in="newOnly" ${S.newOnly ? 'checked' : ''}> New or price dropped</label></div>
  <div><h4>${ic('download', 15)}Export</h4><div class="chips"><button class="chip" data-act="csv">${ic('download', 14)}CSV</button><button class="chip" data-act="json">${ic('download', 14)}JSON</button><button class="chip" data-act="selftest">${ic('check', 14)}Self-test</button><button class="chip" data-act="copyall">${ic('copy', 14)}Copy top 20</button><button class="chip" data-act="unhide">${ic('eyeoff', 14)}Unhide (${store.hidden.length})</button></div>
   <p class="note" style="margin-top:14px"><kbd>/</kbd> search &nbsp;<kbd>S</kbd> scan &nbsp;<kbd>Esc</kbd> close</p></div>
+ <div><h4>${ic('info', 15)}Diagnostics</h4><button class="btn ghost" data-act="debugreport">${ic('copy', 14)}Copy debug report</button><p class="note">Includes your delivery pincode and Brand ID, if found. Review before sharing.</p></div>
 </aside>`;
   }
   function spark(p) {
@@ -897,13 +991,21 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     const empty = S.fetched ? 'No products could be verified as Amazon Now. Try Deep scan for products from Amazon Now category feeds.' : 'Amazon returned no products. Check your Amazon Now delivery address, or try the other scan mode.';
     return `<p class="note" style="background:var(--bg);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;margin-bottom:14px">Last scan fetched <b>${S.fetched} product${S.fetched === 1 ? '' : 's'}</b>${result}${reasons.length ? `<br><b>Fetch problem${reasons.length === 1 ? '' : 's'}:</b><br>${reasons.join('<br>')}` : '<br>' + empty}</p>`;
   }
+  function debugReport() {
+    const { minDisc, discountBands, priceBand, maxPrice, groups, sort, stockOnly } = store;
+    const { brand, requests, firstEmptyHtml, delivery } = S.ctl.debug || {};
+    return JSON.stringify({ build: BUILD, delivery: delivery || deliveryInfo(), brand, filters: { minDisc, discountBands,
+      priceBand, maxPrice, groups, sort, stockOnly, tab: S.tab, categories: S.cat, brand: S.brand,
+      unit: S.unitBase, preset: S.preset, savedOnly: S.favOnly, newOnly: S.newOnly },
+      usingFallback: !!S.usingFallback, requests: requests || [], firstEmptyHtml: firstEmptyHtml || null }, null, 2);
+  }
   function scanDetails() {
     if (!S.scanDetails?.length) return '';
     const pages = S.scanDetails.reduce((sum, source) => sum + source.pages, 0);
     const notNow = S.scanDetails.reduce((sum, source) => sum + source.notNow, 0);
     const rows = S.scanDetails.map(source => `<tr><td>${esc(source.name)}</td><td>${source.pages}</td><td>${source.parsed}</td><td>${source.kept}</td><td>${source.notNow}</td><td>${esc(source.stop || 'In progress / queued')}</td></tr>`).join('');
-    return `<details class="scan-details"><summary>Scan details · ${pages} pages · ${S.fetched} parsed · ${S.products.size} kept${notNow ? ' · ' + notNow + ' not Amazon Now' : ''}</summary>
- <div class="scan-table"><table><thead><tr><th>Source</th><th>Pages</th><th>Parsed</th><th>Kept</th><th>Not Amazon Now</th><th>Stop reason</th></tr></thead><tbody>${rows}</tbody></table></div>
+    return `<details class="scan-details"><summary>Scan details · ${pages} pages · ${S.fetched} parsed · ${S.usingFallback ? S.products.size + ' unverified shown' : S.products.size + ' kept'}${notNow ? ' · ' + notNow + ' not verified' : ''}</summary>
+ <div class="scan-table"><table><thead><tr><th>Source</th><th>Pages</th><th>Parsed</th><th>Verified kept</th><th>Not verified</th><th>Stop reason</th></tr></thead><tbody>${rows}</tbody></table></div>
  <p class="note">Kept counts new unique products before filters. A deal listed by multiple sources is counted only once.</p></details>`;
   }
   function checklist() {
@@ -973,7 +1075,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
   }
   function mainView() {
     if (OFFSITE) return `<main id="main">${offsiteCard()}</main>`;
-    if (!S.products.size && !S.scanning) return `<main id="main">${checklist()}</main>`;
+    if (!S.tried && !S.products.size && !S.scanning) return `<main id="main">${checklist()}</main>`;
     const list = filtered();
     const tabs = [['best', 'Best deals'], ['all', 'All deals'], ['saved', 'Saved' + (store.favs.length ? ' · ' + store.favs.length : '')]];
     const head = `<div class="pagehead"><div><span class="eyebrow">Amazon Now</span><h1>${S.searchTerm ? 'Deals for “' + esc(S.searchTerm) + '”' : 'Deal finder'}</h1></div><span class="count">${list.length} of ${S.products.size} deals${list.length < S.products.size ? ' shown by filters' : ''}</span></div>
@@ -987,7 +1089,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
       body = list.length ? dealGrid(list, store.view)
         : `<div class="empty"><span class="ei">${ic(noSaves ? 'heart' : 'tag', 26)}</span><b>${noSaves ? 'Nothing saved yet' : 'No matching deals'}</b>${noSaves ? 'Tap the heart on any deal to keep an eye on it.' : 'Try another price band or reset your filters.'}</div>`;
     }
-    return `<main id="main"><div class="workspace">${head}${refinementUI()}${!S.scanning && S.fetchErrors.size ? scanStatus() : ''}${scanDetails()}${body}</div></main>`;
+    return `<main id="main"><div class="workspace">${head}${refinementUI()}${S.usingFallback ? '<p class="scope-note" role="status">Showing unverified deals from Amazon Now search URLs. Check Amazon Now availability before buying, or try Deep scan.</p>' : ''}${!S.scanning && (!S.products.size || S.fetchErrors.size) ? scanStatus() : ''}${scanDetails()}${body}</div></main>`;
   }
   function drawer() {
     const items = Object.entries(store.list).map(([id, q]) => [listProduct(id), q]).filter(x => x[0]);
@@ -995,7 +1097,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     return `<div class="drawer ${S.panel ? 'open' : ''}"><header><b>${ic('bag', 20)}Shopping list</b><button class="hb" data-act="clearlist">Clear</button><button class="ib" data-act="closepanel" title="Close">${ic('x')}</button></header>
  <div class="dl">${items.length ? items.map(([p, q]) => `<div class="li"><img src="${esc(p.img)}" alt=""><div><a class="ti">${esc(p.title)}</a><b>${$inr(p.price * q)}</b><s>${$inr(p.mrp * q)}</s></div><div class="qty"><button data-act="dec" data-id="${esc(p.id)}">−</button>${q}<button data-act="inc" data-id="${esc(p.id)}">+</button></div></div>`).join('') : `<div class="empty"><span class="ei">${ic('bag', 26)}</span><b>Your list is empty</b>Tap “Add to list” on any deal.</div>`}</div>
  <div class="df"><div class="row"><span class="note">Total</span><span class="tot">${$inr(tot)}</span></div><div class="row"><span class="note">You save</span><b style="color:var(--ok);font-size:16px">${$inr(mrp - tot)}</b></div>
- <div class="row" style="gap:10px;margin-top:4px"><button class="btn ghost" style="flex:1" data-act="copylist">${ic('copy', 16)}Copy list</button><button class="btn" style="flex:1;height:40px;font-size:14px" data-act="openlinks">${ic('ext', 16)}Open all</button></div></div></div>`;
+ <div class="row" style="gap:10px;margin-top:4px"><button class="btn ghost" style="flex:1" data-act="copylist">${ic('copy', 16)}Copy list</button><button class="btn" style="flex:1" data-act="openlinks">${ic('ext', 16)}Open all</button></div></div></div>`;
   }
   function render() {
     const dark = store.theme === 'dark' || (store.theme === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches);
@@ -1006,18 +1108,21 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     const menuScroll = openMenu?.querySelector('.options').scrollTop;
     const focused = root.activeElement?.dataset;
     const count = Object.values(store.list).reduce((a, b) => a + b, 0);
-    const pct = S.total ? Math.round(S.done / S.total * 100) : 0;
+    const pincode = OFFSITE ? '' : deliveryInfo().pincode;
+    const pages = S.scanDetails?.reduce((sum, source) => sum + source.pages, 0) || 0;
     const capture = typeof captureUI === 'function' && !OFFSITE;
     app.className = 'app' + (dark ? ' dark' : '');
     app.innerHTML = `<header>
- <div class="logo"><span class="mk">${ic('arrowdown', 20)}</span><div><b>Amazon Now Deals</b><small>${OFFSITE ? '<span class="flag">Not on store</span>' : 'PriceDrop Hunter'}</small></div></div>
+ <div class="logo"><span class="mk">${ic('arrowdown', 20)}</span><div><b>Amazon Now Deals</b><span class="build-badge">v${BUILD.version} · ${BUILD.baseCommit}</span></div></div>
  <form class="search">${ic('search', 17)}<input data-in="q" aria-label="Search deals" placeholder="Filter results or search Amazon Now" value="${esc(S.q)}">${!OFFSITE && !S.scanning ? `<button type="submit" aria-label="Search Amazon Now by keyword" title="Search Amazon Now by keyword">${ic('ext', 15)}</button>` : ''}</form><span class="sp"></span>
  <button class="hb" data-act="side" aria-label="Tools and settings" aria-controls="workspace-tools" aria-expanded="${sideOpen}">${ic('sliders', 16)}<span class="lb">Tools</span></button>
  ${capture || OFFSITE ? '' : S.scanning ? `<button class="sb stop" data-act="stop" aria-label="Stop scan">${ic('stop', 16)}<span class="lb">Stop</span></button>` : `<button class="sb" data-act="top" aria-label="Fetch top discounts">${ic('scan', 16)}<span class="lb">Top discounts</span></button>`}
  <button class="hb tgb" data-act="tgopen" aria-label="Telegram alerts" title="Telegram alerts">${ic('send', 16)}<span class="lb">Telegram</span><span class="dot ${store.tg.on && tgReady() ? 'on' : ''}"></span></button>
  <button class="ib" data-act="theme" title="${dark ? 'Light' : 'Dark'} mode">${ic(dark ? 'sun' : 'moon')}</button>
  <button class="hb" data-act="panel" aria-label="Shopping list" title="Shopping list">${ic('bag')}<span class="lb">List</span>${count ? `<span class="n">${count}</span>` : ''}</button>
- <button class="ib" data-act="close" title="Close (Esc)">${ic('x')}</button>${S.scanning ? `<div class="prog" style="width:${pct}%"></div>` : ''}</header>
+ <button class="ib" data-act="close" title="Close (Esc)">${ic('x')}</button></header>
+ ${!OFFSITE ? `<div class="delivery-line">${pincode ? 'Delivering to ' + pincode : 'Set your Amazon Now delivery location'} · Outlet not published</div>` : ''}
+ ${S.scanning ? `<div class="scan-progress" role="status"><progress aria-label="Scan sources complete" max="${S.total}" value="${S.done}"></progress><span>${pages} pages · ${S.fetched} items · ${S.done}/${S.total} sources</span></div>` : ''}
  <div class="body">${sideOpen ? '<div class="scrim side" data-act="side"></div>' : ''}${sidebar()}${mainView()}</div>${S.panel ? '<div class="scrim" data-act="closepanel"></div>' : ''}${drawer()}${S.pick && !S.pick.inline ? pickerUI() : ''}${S.tgm ? tgModal() : ''}<div class="toast" id="toast"></div>`;
     const m = root.getElementById('main'); if (m) m.scrollTop = keepScroll;
     const a = root.querySelector('aside'); if (a) a.scrollTop = sideScroll;
@@ -1202,7 +1307,8 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
         S.pick = false; save(); scan(pick.mode, pick.keyword); break;
       }
       case 'pclose': S.pick = false; render(); break;
-      case 'stop': S.ctl.stop = true; toast('Stopping…'); break;
+      case 'stop': stopScan(); toast('Stopping…'); break;
+      case 'debugreport': copy(debugReport(), 'Debug report copied'); break;
       case 'autoscroll': if (typeof autoScroll === 'function') autoScroll(); break;
       case 'tgtest': tgTest(); break;
       case 'bell': case 'tgopen': sideOpen = false; S.pick = false; S.tgm = true; render(); break;
@@ -1253,6 +1359,8 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
       }
     }
   });
+  const lifecycle = new AbortController();
+  const stopScan = () => { S.ctl.stop = true; S.ctl.controller?.abort(); };
   document.addEventListener('keydown', e => {
     if (host.style.display === 'none') return;
     const typing = root.activeElement && /INPUT|SELECT/.test(root.activeElement.tagName);
@@ -1265,10 +1373,10 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     }
     else if (!typing && !e.metaKey && !e.ctrlKey) {
       if (e.key === '/') { e.preventDefault(); const i = root.querySelector('[data-in=q]'); i && i.focus(); }
-      else if (e.key.toLowerCase() === 's' && !S.pick && !S.tgm) S.scanning ? (S.ctl.stop = true) : openPicker('top');
+      else if (e.key.toLowerCase() === 's' && !S.pick && !S.tgm) S.scanning ? stopScan() : openPicker('top');
     }
     if (!typing || e.key === 'Escape') e.stopPropagation();
-  }, true);
+  }, { capture: true, signal: lifecycle.signal });
 
   // ───────────────────────── Public API ─────────────────────────
   let prevOverflow = '';
@@ -1307,16 +1415,24 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     fabRoot.querySelector('.n').textContent = n ? String(n) : '';
   }
   const api = {
+    build: BUILD,
     runSelfTest() { return selfTest(); },
     show() {
-      fab.style.display = 'none'; host.style.display = 'block'; prevOverflow = document.documentElement.style.overflow; document.documentElement.style.overflow = 'hidden';
+      if (host.style.display === 'none') prevOverflow = document.documentElement.style.overflow;
+      fab.style.display = 'none'; host.style.display = 'block'; document.documentElement.style.overflow = 'hidden';
       if (!OFFSITE && typeof captureUI !== 'function' && !S.scanning && !S.tried && !S.products.size && !S.pick) S.pick = scanDraft('top', '', true);
       render();
     },
     hide() { host.style.display = 'none'; document.documentElement.style.overflow = prevOverflow; updateFab(); placeFab(); fab.style.display = 'block'; },
+    destroy() {
+      lifecycle.abort(); S.ctl.disposed = true; stopScan(); clearTimeout(rq); clearTimeout(tt);
+      if (host.style.display !== 'none') document.documentElement.style.overflow = prevOverflow;
+      host.remove(); fab.remove(); delete window.__ANR__;
+    },
     toggle() { host.style.display === 'none' ? api.show() : api.hide(); }
   };
   window.__ANR__ = api;
+  console.log('[Amazon Now Deals] v' + BUILD.version + ' · ' + BUILD.baseCommit);
   document.body.appendChild(host);
   document.body.appendChild(fab);
   api.show();

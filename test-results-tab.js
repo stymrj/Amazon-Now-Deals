@@ -74,7 +74,7 @@ const head = src.slice(src.indexOf('(function () {'), end);
 const delays = [];
 const lib = (setTimeout => eval(head + `
 var store = { brandId: 'TESTBRAND1', lat: '28.61', lon: '77.20', groups: [] };
-return { extract, normalise, price, first, guessBrand, classifyFetchError, pageResult, extractFromSearchHtml, selfTest, toCSV, fetchPage, esc, jobs: P.jobs, searchJobs: P.searchJobs, groups: GROUPS, store };
+return { extract, normalise, price, first, guessBrand, classifyFetchError, pageResult, extractFromSearchHtml, selfTest, toCSV, fetchPage, esc, jobs: P.jobs, searchJobs: P.searchJobs, groups: GROUPS, brandId, deliveryInfo, store };
 })();`))((fn, ms) => { delays.push(ms); fn(); });
 
 // ---- grab unitOf (+ its UNITS table) from the Filtering section ----
@@ -104,7 +104,7 @@ function resp(o) {
   return {
     status, ok: status >= 200 && status < 300,
     headers: { get: h => (h.toLowerCase() === 'content-type' ? (o.ct || 'application/json') : null) },
-    json: async () => o.json, text: async () => o.text
+    json: async () => o.json, text: async () => o.text ?? (o.json === undefined ? '' : JSON.stringify(o.json))
   };
 }
 const renderCard = new Function('esc', 'ic', '$inr', 'spark', 'return ' + grabFn('card'))(lib.esc, () => '', n => '₹' + n, () => '');
@@ -209,7 +209,8 @@ function renderCards(products) {
   const filterEnd = src.indexOf('  // ───────────────────────── UI', filterStart);
   const runScan = new Function('P', 'store', 'S', 'OFFSITE', 'render', 'scheduleRender', 'ingest', 'recordPrices', 'save', 'notify', 'toast', 'rq',
     src.slice(src.indexOf('  const PRICE_BANDS'), src.indexOf('  const UNIT_LABELS')) + 'return async ' + grabFn('scan'))(
-    { jobs: st => useSelectedGroups ? lib.jobs(st) : scanJobs, searchJobs: lib.searchJobs, pace: async () => {}, fetchPage: lib.fetchPage }, scanStore, scanState,
+    { jobs: st => useSelectedGroups ? lib.jobs(st) : scanJobs, searchJobs: lib.searchJobs, pace: async () => {}, fetchPage: lib.fetchPage,
+      brandId: lib.brandId, deliveryInfo: lib.deliveryInfo }, scanStore, scanState,
     false, () => {}, () => progressive.push([scanState.scanning, scanState.products.size, scanState.fetched]), products => {
       const before = scanState.products.size;
       for (const p of products) if (!scanState.products.has(p.id)) scanState.products.set(p.id, p);
@@ -273,11 +274,28 @@ function renderCards(products) {
   const scopeDetails = new Function('S', 'esc', grabFn('scanDetails') + '\nreturn scanDetails();')(scanState, lib.esc);
   check('a scoped response keeps only verified Amazon Now cards and reports four unverified cards',
     [...scanState.products.keys()].join() === 'B0FB000006,B0FB000004' && scanState.scanDetails[1].notNow === 4
-    && scopeDetails.includes('4 not Amazon Now'));
+    && scopeDetails.includes('4 not verified'));
   check('an unscoped Next link never becomes a request URL; page 2 is rebuilt with the original scope',
     scopePages.length === 2 && scopePages.every((url, i) => url.pathname === '/s' && url.searchParams.get('i') === 'amazontez'
       && url.searchParams.get('rh') === 'n:100147972031' && url.searchParams.get('almBrandId') === 'TESTBRAND1'
       && !url.searchParams.has('k') && url.searchParams.get('page') === String(i + 1)));
+  const unverified = mixedHtml.replace(organic, '');
+  const htmlWithPrivateData = '<meta content="private-token"><p>private-address</p>' + unverified;
+  global.document.querySelector = selector => selector === '#glow-ingress-line2' ? { textContent: 'Mumbai 400001' } : null;
+  global.location.search = '?almBrandId=TESTBRAND1';
+  global.window.fetch = async () => resp({ ct: 'text/html', text: htmlWithPrivateData });
+  await runScan('top');
+  const report = scanState.ctl.debug;
+  check('scoped search shows unverified deals only when no verified results are available',
+    scanState.usingFallback && scanState.products.size === 4 && scanState.scanDetails.every(detail => detail.kept === 0));
+  check('scan debug records request status, final URL, bytes, counts, reasons, brand provenance and delivery pincode',
+    report.brand.id === 'TESTBRAND1' && report.brand.source === 'page URL' && report.delivery.pincode === '400001'
+    && report.requests.length === 3 && report.requests.every(entry => entry.status === 200 && entry.finalUrl === entry.url
+      && entry.bytes > 0 && entry.ms >= 0 && entry.cardsFound === 4 && entry.kept === 0 && entry.dropped === 4 && entry.why));
+  check('empty HTML preview retains tag structure without attributes or personal text',
+    report.firstEmptyHtml.preview.startsWith('<meta><p></p>') && !JSON.stringify(report).includes('private-'));
+  global.document.querySelector = () => null;
+  global.location.search = '';
   global.window.fetch = async url => {
     const { pathname, searchParams } = new URL(url);
     if (pathname !== '/s') return resp({ json: { data: { metadata: { hasMoreWidgets: false } } } });

@@ -19,7 +19,7 @@ try {
 const toUrl = js => 'javascript:' + js.replace(/%/g, '%25').replace(/#/g, '%23').replace(/\r?\n/g, '%0A');
 const bookmarklet = toUrl('(function(){' + code + '})()');
 // Mobile loader: a few hundred characters that fetch the latest build from GitHub Pages.
-const loader = !LOADER_OK ? bookmarklet : toUrl("(function(){if(window.__ANR__)return window.__ANR__.toggle();fetch('" + PAGES + "dist/deals.js?'+Date.now()).then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.text()}).then(function(t){(0,eval)(t)}).catch(function(e){alert('PriceDrop Hunter could not load: '+e.message+'. Try the full bookmarklet or the userscript.')})})()");
+const loader = !LOADER_OK ? bookmarklet : toUrl("(function(){fetch('" + PAGES + "dist/deals.js?t='+Date.now(),{cache:'no-store'}).then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.text()}).then(function(t){(0,eval)(t)}).catch(function(e){alert('PriceDrop Hunter could not load: '+e.message+'. Try the full bookmarklet or the userscript.')})})()");
 fs.mkdirSync(path.join(__dirname, 'dist'), { recursive: true });
 fs.writeFileSync(path.join(__dirname, 'dist/bookmarklet.txt'), bookmarklet);
 fs.writeFileSync(path.join(__dirname, 'dist/loader.txt'), loader);
@@ -28,7 +28,7 @@ fs.writeFileSync(path.join(__dirname, 'dist/deals.js'), code);
 const header = `// ==UserScript==
 // @name         PriceDrop Hunter for Amazon Now
 // @namespace    amazon-now-deals
-// @version      2.1.0
+// @version      2.2.0
 // @description  Scan Amazon Now by category and keyword, rank deals by real savings, and track price drops between scans.
 // @match        https://www.amazon.in/*
 // @run-at       document-idle
