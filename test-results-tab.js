@@ -954,12 +954,13 @@ function renderCards(products) {
         return { ok: true, json: async () => ({ version }), text: async () =>
           '/*! Amazon Now Deals release: ' + version + ' */\n' +
           bootGuard.replace("version: '" + running + "'", "version: '" + version + "'") +
-          'window.__ANR__ = {build: BUILD, tokenPreserved: tgToken === "test-fixture"}; })();' };
+          'window.__ANR__ = {build: BUILD, tokenPreserved: tgToken === "test-fixture", scopeDetached: typeof retiringOnly === "undefined"}; })();' };
       }
     });
-    const update = vm.runInContext('const RELEASE_URL = ' + JSON.stringify(base) + '; const BUILD = {version:' + JSON.stringify(running) + '}; ' +
+    const update = vm.runInContext('(() => { const retiringOnly = true; const RELEASE_URL = ' + JSON.stringify(base) +
+      '; const BUILD = {version:' + JSON.stringify(running) + '}; ' +
       grabFn('isNewerVersion') + '\n' + src.slice(src.indexOf('  let updateVersion ='), src.indexOf('  const api = {')) +
-      '({ checkForUpdate, reloadBuild, banner: () => updateVersion })', context);
+      'return { checkForUpdate, reloadBuild, banner: () => updateVersion }; })()', context);
     await update.checkForUpdate();
     check('manifest fetch bypasses cache without showing an update for the current version',
       !update.banner() && renders === 0 && requests[0].url.startsWith(base + 'version.json?t=') && requests[0].options.cache === 'no-store');
@@ -976,6 +977,7 @@ function renderCards(products) {
       requests.at(-1).options.cache === 'no-store' && reloads === 0);
     check('new boot consumes the in-memory Telegram token only once',
       context.window.__ANR__.tokenPreserved && !Object.hasOwn(oldApi, 'takeUpdateToken'));
+    check('replacement boots outside the retiring panel scope', context.window.__ANR__.scopeDetached);
     blocked = true;
     await update.reloadBuild();
     check('blocked replacement falls back to reloading the page', reloads === 1);

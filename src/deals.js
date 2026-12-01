@@ -15,7 +15,7 @@
     for (let i = 0; i < 3; i++) if (incoming[i] !== running[i]) return incoming[i] > running[i];
     return false;
   }
-  const previous = window.__ANR__;
+  let previous = window.__ANR__;
   if (isNewerVersion(previous?.build?.version, BUILD.version)) { previous.show?.(); return; }
   if (previous?.build?.version === BUILD.version && previous.build.commit === BUILD.commit) { previous.toggle(); return; }
   let tgToken = previous?.takeUpdateToken?.() || '';
@@ -38,6 +38,7 @@
     legacyHost?.remove();
     for (const el of document.body.children) if (el.shadowRoot?.querySelector('.f[title^="Open PriceDrop Hunter"]')) { el.remove(); break; }
   }
+  previous = null;
   // The page's own window (a userscript sandbox wraps `window`).
   const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
@@ -1641,7 +1642,11 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
         delete api.takeUpdateToken;
         return tgToken;
       };
-      eval(code);
+      if (typeof GM_xmlhttpRequest === 'function') {
+        new Function('GM_xmlhttpRequest', 'unsafeWindow', code)(GM_xmlhttpRequest, W);
+      } else {
+        (0, eval)(code);
+      }
       if (!isNewerVersion(window.__ANR__?.build?.version, BUILD.version)) throw new Error('Release did not start');
     } catch (e) { if (!retired || !window.__ANR__) location.reload(); }
     finally { delete api.takeUpdateToken; reloadingBuild = false; }
