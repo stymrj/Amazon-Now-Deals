@@ -664,6 +664,21 @@ function renderCards(products) {
   check('subsequent loads retain a changed minimum and sort', changed.minDisc === 30 && changed.sort === 'save');
   const clickCode = src.slice(src.indexOf("  root.addEventListener('click'"), src.indexOf("  document.addEventListener('keydown'"));
   {
+    const oldPrefs = loadStore(platform, groups, { getItem: () => '{"v":5,"theme":"dark"}' });
+    let click, persistedTheme, renderedTheme;
+    const isDark = new Function('store', 'root', 'save', 'render', 'matchMedia',
+      grabFn('isDarkTheme') + clickCode + '\nreturn isDarkTheme;')(
+      oldPrefs, { addEventListener: (_, handler) => { click = handler; } },
+      () => { persistedTheme = oldPrefs.themeChoice; }, () => { renderedTheme = oldPrefs.themeChoice; }, () => ({ matches: true }));
+    check('light is the default even with an old dark preference and dark OS', !isDark() && oldPrefs.themeChoice === 'light');
+    const toggleTheme = () => click({ target: { closest: () => ({ dataset: { act: 'theme' } }) } });
+    toggleTheme();
+    const restoredPrefs = loadStore(platform, groups, { getItem: () => JSON.stringify({ v: 5, themeChoice: persistedTheme }) });
+    check('explicit dark theme renders and persists across loads', isDark() && renderedTheme === 'dark' && restoredPrefs.themeChoice === 'dark');
+    toggleTheme();
+    check('theme can be switched back to light', !isDark() && persistedTheme === 'light' && renderedTheme === 'light');
+  }
+  {
     const state = {}, focus = [];
     let click;
     const root = {
