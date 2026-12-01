@@ -311,6 +311,8 @@ function renderCards(products) {
   const report = scanState.ctl.debug;
   check('scoped search shows unverified deals only when no verified results are available',
     scanState.usingFallback && scanState.products.size === 4 && scanState.scanDetails.every(detail => detail.kept === 0));
+  check('each fallback deal carries its unverified status after ingestion',
+    [...scanState.products.values()].every(p => p.unverified === true));
   check('scan debug records request status, final URL, bytes, counts, reasons, brand provenance and delivery pincode',
     report.brand.id === 'TESTBRAND1' && report.brand.source === 'page URL' && report.delivery.pincode === '400001'
     && report.requests.length === 3 && report.requests.every(entry => entry.status === 200 && entry.finalUrl === entry.url
@@ -741,6 +743,25 @@ function renderCards(products) {
   listPrefs.list.live = 1;
   shoppingListClicks.click({ target: { closest: () => ({ dataset: { act: 'openlinks' } }) } });
   check('Open all attempts live results before cached-only links', opened.join() === [liveURL, cachedURL].join(), opened.join());
+  const fallbackClicks = {};
+  const fallbackState = { products: new Map([
+    ['known', { id: 'known', title: 'Known', price: 20, mrp: 100, unverified: true }],
+    ['new', { id: 'new', title: 'New', price: 15, mrp: 100, unverified: true }]
+  ]) };
+  const fallbackPrefs = { list: { known: 1 }, _cache: { known: { id: 'known', title: 'Known', price: 60, mrp: 100 } } };
+  let savedList;
+  const listViews = new Function('S', 'store', 'root', 'save', 'render', 'ic', 'esc', '$inr',
+    ['listProduct', 'listText', 'drawer'].map(grabFn).join('\n') + clickCode + '\nreturn { listProduct, listText, drawer };')(
+    fallbackState, fallbackPrefs, { addEventListener: (name, fn) => { fallbackClicks[name] = fn; } },
+    () => { savedList = JSON.stringify(fallbackPrefs); }, () => {}, () => '', lib.esc, n => '₹' + n);
+  for (const id of ['known', 'new']) fallbackClicks.click({ target: { closest: () => ({ dataset: { act: 'add', id } }) } });
+  check('adding a fallback match retains the verified cached price while increasing quantity',
+    listViews.listProduct('known').price === 60 && fallbackPrefs._cache.known.price === 60 && fallbackPrefs.list.known === 2);
+  fallbackState.products.clear();
+  Object.assign(fallbackPrefs, JSON.parse(savedList));
+  check('a fallback-only list item stays marked after reload and in copied text',
+    listViews.listProduct('new').unverified && listViews.drawer().includes('>Unverified</span>')
+      && listViews.listText().includes('New (unverified)') && !listViews.listText().includes('Known (unverified)'));
   const listStore = { list: { cached: 2 }, _cache: { cached: { price: 99 } }, hist: {}, prices: {} };
   const scanProducts = [ ['cached', { id: 'cached', price: 25 }], ['unsaved', { id: 'unsaved', price: 50 }] ];
   new Function('S', 'store', grabFn('recordPrices') + '\nrecordPrices();')(

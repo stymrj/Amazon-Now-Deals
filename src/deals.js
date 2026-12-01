@@ -6,7 +6,7 @@
  */
 (function boot() {
   'use strict';
-  const BUILD = { version: '2.3.0', commit: '36d13b7' };
+  const BUILD = { version: '2.3.0', commit: '16a555d' };
   const previous = window.__ANR__;
   if (previous?.build?.version === BUILD.version && previous.build.commit === BUILD.commit) { previous.toggle(); return; }
   if (previous?.destroy) previous.destroy();
@@ -384,7 +384,7 @@
       if (!disc) disc = Number(card.textContent.match(/\((\d+)%\s*off\)/i)?.[1] || 0);
       const img = card.querySelector('img.s-image')?.getAttribute('src') || '';
       const product = { id: asin, title, brand: guessBrand(title), price: sell, mrp, disc, save: mrp - sell, img, url: 'https://www.amazon.in/dp/' + asin, inStock: true, cat };
-      if (!amazonNowCard(card, asin, bid)) { unverified.set(asin, product); continue; }
+      if (!amazonNowCard(card, asin, bid)) { unverified.set(asin, { ...product, unverified: true }); continue; }
       seen.add(asin);
       unverified.delete(asin);
       out.push(product);
@@ -1152,7 +1152,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     const items = Object.entries(store.list).map(([id, q]) => [listProduct(id), q]).filter(x => x[0]);
     const tot = items.reduce((s, [p, q]) => s + p.price * q, 0), mrp = items.reduce((s, [p, q]) => s + p.mrp * q, 0);
     return `<div class="drawer ${S.panel ? 'open' : ''}"><header><b>${ic('bag', 20)}Shopping list</b><button class="hb" data-act="clearlist">Clear</button><button class="ib" data-act="closepanel" title="Close">${ic('x')}</button></header>
- <div class="dl">${items.length ? items.map(([p, q]) => `<div class="li"><img src="${esc(p.img)}" alt=""><div><a class="ti">${esc(p.title)}</a><b>${$inr(p.price * q)}</b><s>${$inr(p.mrp * q)}</s></div><div class="qty"><button data-act="dec" data-id="${esc(p.id)}">−</button>${q}<button data-act="inc" data-id="${esc(p.id)}">+</button></div></div>`).join('') : `<div class="empty"><span class="ei">${ic('bag', 26)}</span><b>Your list is empty</b>Tap “Add to list” on any deal.</div>`}</div>
+ <div class="dl">${items.length ? items.map(([p, q]) => `<div class="li"><img src="${esc(p.img)}" alt=""><div><a class="ti">${esc(p.title)}</a>${p.unverified ? '<span class="tg">Unverified</span>' : ''}<b>${$inr(p.price * q)}</b><s>${$inr(p.mrp * q)}</s></div><div class="qty"><button data-act="dec" data-id="${esc(p.id)}">−</button>${q}<button data-act="inc" data-id="${esc(p.id)}">+</button></div></div>`).join('') : `<div class="empty"><span class="ei">${ic('bag', 26)}</span><b>Your list is empty</b>Tap “Add to list” on any deal.</div>`}</div>
  <div class="df"><div class="row"><span class="note">Total</span><span class="tot">${$inr(tot)}</span></div><div class="row"><span class="note">You save</span><b style="color:var(--ok);font-size:16px">${$inr(mrp - tot)}</b></div>
  <div class="row" style="gap:10px;margin-top:4px"><button class="btn ghost" style="flex:1" data-act="copylist">${ic('copy', 16)}Copy list</button><button class="btn" style="flex:1" data-act="openlinks">${ic('ext', 16)}Open all</button></div></div></div>`;
   }
@@ -1218,10 +1218,11 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     catch (e) { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast(msg || 'Copied'); }
   }
   function listProduct(id) {
-    return S.products.get(id) || store._cache?.[id];
+    const live = S.products.get(id), cached = store._cache?.[id];
+    return live?.unverified && cached && !cached.unverified ? cached : live || cached;
   }
   function listText() {
-    const lines = Object.entries(store.list).map(([id, q]) => { const p = listProduct(id); return p ? `- ${p.title} x${q}: ${$inr(p.price * q)}${p.url ? '\n  ' + p.url : ''}` : null; }).filter(Boolean);
+    const lines = Object.entries(store.list).map(([id, q]) => { const p = listProduct(id); return p ? `- ${p.title}${p.unverified ? ' (unverified)' : ''} x${q}: ${$inr(p.price * q)}${p.url ? '\n  ' + p.url : ''}` : null; }).filter(Boolean);
     return lines.join('\n');
   }
   // Add products from any source (scan, passive capture) with price-history flags.
@@ -1402,7 +1403,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
       case 'tab': S.tab = id; S.shown = CARD_BATCH; render(); { const m = root.getElementById('main'); if (m) m.scrollTop = 0; } break;
       case 'hide': store.hidden.push(id); save(); render(); toast('Hidden — undo via Tools › Unhide'); break;
       case 'unhide': store.hidden = []; save(); render(); break;
-      case 'add': store.list[id] = (store.list[id] || 0) + 1; { const p = S.products.get(id); if (p) store._cache[id] = p; } save(); render(); break;
+      case 'add': store.list[id] = (store.list[id] || 0) + 1; { const p = listProduct(id); if (p) store._cache[id] = p; } save(); render(); break;
       case 'inc': store.list[id]++; save(); render(); break;
       case 'dec': if (--store.list[id] <= 0) delete store.list[id]; save(); render(); break;
       case 'clearlist': store.list = {}; save(); render(); break;
