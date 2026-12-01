@@ -6,9 +6,9 @@
  */
 (function () {
   'use strict';
-  const BUILD = { version: '2.2.0', baseCommit: '2480aa4' };
+  const BUILD = { version: '2.2.0', commit: '0dcb50f' };
   const previous = window.__ANR__;
-  if (previous?.build?.version === BUILD.version && previous.build.baseCommit === BUILD.baseCommit) { previous.toggle(); return; }
+  if (previous?.build?.version === BUILD.version && previous.build.commit === BUILD.commit) { previous.toggle(); return; }
   if (previous?.destroy) previous.destroy();
   else if (previous) {
     previous.hide?.();
@@ -1113,7 +1113,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     const capture = typeof captureUI === 'function' && !OFFSITE;
     app.className = 'app' + (dark ? ' dark' : '');
     app.innerHTML = `<header>
- <div class="logo"><span class="mk">${ic('arrowdown', 20)}</span><div><b>Amazon Now Deals</b><span class="build-badge">v${BUILD.version} · ${BUILD.baseCommit}</span></div></div>
+ <div class="logo"><span class="mk">${ic('arrowdown', 20)}</span><div><b>Amazon Now Deals</b><span class="build-badge">v${BUILD.version} · ${BUILD.commit}</span></div></div>
  <form class="search">${ic('search', 17)}<input data-in="q" aria-label="Search deals" placeholder="Filter results or search Amazon Now" value="${esc(S.q)}">${!OFFSITE && !S.scanning ? `<button type="submit" aria-label="Search Amazon Now by keyword" title="Search Amazon Now by keyword">${ic('ext', 15)}</button>` : ''}</form><span class="sp"></span>
  <button class="hb" data-act="side" aria-label="Tools and settings" aria-controls="workspace-tools" aria-expanded="${sideOpen}">${ic('sliders', 16)}<span class="lb">Tools</span></button>
  ${capture || OFFSITE ? '' : S.scanning ? `<button class="sb stop" data-act="stop" aria-label="Stop scan">${ic('stop', 16)}<span class="lb">Stop</span></button>` : `<button class="sb" data-act="top" aria-label="Fetch top discounts">${ic('scan', 16)}<span class="lb">Top discounts</span></button>`}
@@ -1432,7 +1432,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     toggle() { host.style.display === 'none' ? api.show() : api.hide(); }
   };
   window.__ANR__ = api;
-  console.log('[Amazon Now Deals] v' + BUILD.version + ' · ' + BUILD.baseCommit);
+  console.log('[Amazon Now Deals] v' + BUILD.version + ' · ' + BUILD.commit);
   document.body.appendChild(host);
   document.body.appendChild(fab);
   api.show();
