@@ -6,7 +6,7 @@
  */
 (function boot() {
   'use strict';
-  const BUILD = { version: '2.3.0', commit: '16a555d' };
+  const BUILD = { version: '2.4.0', commit: '3cddbd2' };
   const previous = window.__ANR__;
   if (previous?.build?.version === BUILD.version && previous.build.commit === BUILD.commit) { previous.toggle(); return; }
   if (previous?.destroy) previous.destroy();
@@ -112,10 +112,27 @@
       return '';
     } catch (e) { return ''; }
   }
+  const NOW_LOCATION = '#tez-delivery-location, [data-testid="amazon-now-location"], [data-testid="delivery-location"]';
+  const NAV_LOCATION = '#nav-global-location-popover-link, #glow-ingress-block';
   function deliveryInfo() {
-    const label = document.querySelector('#glow-ingress-line2')?.textContent?.trim() || '';
-    const pincode = label.match(/\b[1-9]\d{5}\b/)?.[0] || '';
-    return { pincode };
+    for (const selector of ['#glow-ingress-line2', '#glow-ingress-line1', NOW_LOCATION, NAV_LOCATION]) {
+      for (const location of document.querySelectorAll(selector)) {
+        const label = [location.textContent, location.getAttribute?.('aria-label')].join(' ');
+        const pincode = label.match(/\b[1-9]\d{5}\b/)?.[0];
+        if (pincode) return { pincode };
+      }
+    }
+    return { pincode: '' };
+  }
+  function nativeLocationButton() {
+    for (const selector of [NAV_LOCATION, NOW_LOCATION]) {
+      for (const node of document.querySelectorAll(selector)) {
+        const button = node.closest('button, a, [role="button"]') || node.querySelector('button, a, [role="button"]') || (selector === NAV_LOCATION ? node : null);
+        if (button?.getClientRects().length && getComputedStyle(button).visibility === 'visible'
+          && !button.disabled && button.getAttribute('aria-disabled') !== 'true') return button;
+      }
+    }
+    return null;
   }
   function brandId(report) {
     const detected = detectBrandId(report);
@@ -718,9 +735,9 @@
   const CSS = `
 :host{all:initial}
 *{box-sizing:border-box;margin:0}
-.app{--bg:#f6f8f7;--sf:#fff;--sf2:#edf2ef;--tx:#14251e;--mt:#52655b;--bd:#dce6df;--pr:#046b42;--pr2:#045536;--ac:#058552;--on:#fff;--hd:#fff;--ok:#046b42;--hot:#b42437;--sel:#e8f6ee;--wash:#ebf7ef;--im:#f8faf9;
- position:absolute;inset:0;background:var(--bg);color:var(--tx);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;display:flex;flex-direction:column;-webkit-font-smoothing:antialiased}
-.app.dark{--bg:#10171d;--sf:#182229;--sf2:#223039;--tx:#eaf0f4;--mt:#a8b7c4;--bd:#35434d;--pr:#a4cbff;--pr2:#c3ddff;--ac:#087448;--hd:#182229;--ok:#80d6ac;--hot:#ff9ba6;--sel:#203952;--wash:#173b2d;--im:#e7ebea}
+.app{--bg:#f4f7f4;--sf:#fff;--sf2:#edf2ee;--tx:#162921;--mt:#476256;--bd:#d6e2d9;--pr:#076744;--pr2:#054d34;--ac:#087448;--on:#fff;--hd:#fff;--ok:#076744;--hot:#a1263f;--sel:#e2f3e8;--wash:#e7f2ec;--im:#f0f5ef;--hero:#e7f2e8;--shadow:0 8px 26px #1734290c;--gutter:clamp(16px,3vw,44px);
+ position:absolute;inset:0;overflow:hidden;background:var(--bg);color:var(--tx);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;display:flex;flex-direction:column;-webkit-font-smoothing:antialiased}
+.app.dark{color-scheme:dark;--bg:#101b18;--sf:#182721;--sf2:#24362e;--tx:#ecf5ef;--mt:#b0c8ba;--bd:#365146;--pr:#a4e4bd;--pr2:#cef3da;--ac:#146d4a;--hd:#17261f;--ok:#a4e4bd;--hot:#ff9bac;--sel:#224434;--wash:#203e31;--im:#22372e;--hero:#203b30;--shadow:0 8px 26px #0003}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none}
 :focus-visible{outline:2px solid var(--pr);outline-offset:2px}
@@ -805,7 +822,7 @@ select{border:1px solid var(--bd);border-radius:7px;background:var(--sf);padding
 .grid.list{grid-template-columns:1fr;gap:10px}
 .card{background:var(--sf);border:1px solid var(--bd);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;position:relative;box-shadow:0 2px 6px rgba(16,25,38,.05);transition:transform .15s,box-shadow .15s}
 .card:hover{transform:translateY(-2px);box-shadow:0 8px 22px rgba(16,25,38,.11)}
-.card.oos .im,.card.oos .inf{opacity:.5}
+.card.oos img{opacity:.5}
 .list .card{flex-direction:row}.list .card:hover{transform:none}
 .list .im{width:110px;height:110px;flex:none;aspect-ratio:auto}
 .im{height:120px;background:var(--im);color:#546473;position:relative;display:grid;place-items:center;padding:10px;border-bottom:1px solid var(--bd)}
@@ -915,32 +932,77 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
 .tlink:hover{background:#1c8bc0}
 .scrim{position:absolute;inset:0;background:rgba(10,12,16,.45);z-index:4;animation:fade .2s}.scrim.side{z-index:3}@keyframes fade{from{opacity:0}}
 .body{position:relative}
-@media(max-width:900px){
- .mob{display:flex}
- header{padding:10px 12px;gap:8px;height:auto;flex-wrap:wrap}
- .logo{margin-right:0;min-width:0;flex:1 1 0;overflow:hidden}.logo>div{min-width:0;overflow:hidden}header .sp{display:none}.logo small,.logo .mk,.search kbd,.hb .lb,.sb .lb,header [data-act=theme].ib{display:none}
- .logo b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
- .ib,.hb,.sb{height:38px}.ib{width:38px}.hb,.sb{padding:0 11px}
- .search{order:9;flex-basis:100%;max-width:none;min-width:0}.search input{height:40px}
- main{padding:14px 12px 40px}
- .refine{padding:8px 10px;gap:8px}.refinerow{gap:8px 12px}.facet{gap:4px 6px}.facet .chip{padding:4px 7px}.facet .label{font-size:10px}.facet select{max-width:142px}
- .facetmenu .options{position:static;margin-top:4px;max-width:100%;box-shadow:none}
- .grid{grid-template-columns:repeat(auto-fill,minmax(min(152px,46%),1fr));gap:8px}
- .tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}.tabs button{flex:0 0 auto;height:35px;padding:0 10px}.live{flex:0 0 auto}
- .sh h3{font-size:16px}.sec{margin-bottom:22px}
- .card:hover{transform:none;box-shadow:none}.im{height:106px}
- .inf{padding:8px}.ti{font-size:12px}.pr b{font-size:16px}.pr s{font-size:11px}
- .dc{font-size:11px;padding:4px 5px;left:6px;top:6px}.fv{width:28px;height:28px;top:6px;right:6px}
- .list .im{width:88px;height:88px}
- .check{margin:20px 0;padding:18px}
- .picker{top:auto;bottom:0;left:0;transform:none;width:100%;max-height:88%;border-radius:20px 20px 0 0}
- .toast{bottom:calc(16px + env(safe-area-inset-bottom))}
+.app :focus-visible{outline:2px solid var(--pr);outline-offset:2px}.masthead{gap:10px;height:70px;padding-inline:var(--gutter)}
+.masthead .logo{margin-right:18px}.masthead .mk{border-radius:13px}.logo b{font-size:16px}.build-badge{margin-top:2px}.masthead .sp{flex:0 1 48px;margin-inline-start:auto}
+.search input,.search button{height:42px}.search input{padding-right:52px}.search button{width:40px;height:40px;right:2px}.search input::placeholder{color:var(--mt)}
+.ib,.hb,.sb,.btn,.btn.ghost{height:42px;border-radius:10px}.ib{width:42px}.hb,.sb{min-width:42px}
+.delivery-line{padding:3px var(--gutter);display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap}.location-chip{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 10px;color:var(--pr);font-weight:750;border-radius:9px}.location-chip:hover{background:var(--sel)}.location-hint a{color:var(--pr)}
+.scan-progress{padding:8px var(--gutter);gap:12px;min-height:34px;background:var(--sel);color:var(--pr)}.scan-progress progress{flex:none;width:clamp(65px,17vw,180px);height:7px;border:0;border-radius:20px;overflow:hidden;background:var(--bd)}.scan-progress progress::-webkit-progress-bar{background:var(--bd)}.scan-progress progress::-webkit-progress-value{background:var(--pr)}
+.workspace{max-width:1520px}.pagehead{align-items:center}.pagehead h1{overflow-wrap:anywhere}.pagehead>div{min-width:0}.pagehead .count{max-width:48%;text-align:right}.tabs{gap:8px}.tabs button{height:40px}
+.refine{box-shadow:var(--shadow);border-radius:16px}.refine .reset{min-height:40px}.facetmenu .options{position:static;margin-top:4px;max-width:100%;box-shadow:none}.facetmenu .chip{white-space:normal;text-align:left}
+.grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,188px),1fr));gap:clamp(10px,1.25vw,20px)}.grid.list{grid-template-columns:1fr}
+.card{border-radius:17px;box-shadow:var(--shadow)}.card:focus-within{outline:2px solid var(--pr);outline-offset:2px}.card:hover{box-shadow:var(--shadow)}
+.im{height:auto;aspect-ratio:1.55;min-height:106px;padding:14px;color:var(--mt);grid-template-rows:minmax(0,1fr)}.im img{max-width:100%;mix-blend-mode:multiply}.dark .im:has(img){background:#e2e9e2}.dark .im img{mix-blend-mode:normal}
+.dc{display:flex;align-items:baseline;gap:3px;border-radius:99px;background:var(--ac);padding:6px 9px}.fv{width:40px;height:40px}.inf{padding:12px 14px 14px;gap:5px}
+.brandline{flex-wrap:wrap;justify-content:flex-start}.store-tag{color:var(--ok);background:var(--wash);padding:2px 6px;border-radius:5px;font-size:10px;font-weight:800;white-space:nowrap}.store-tag.unverified{color:var(--hot);background:var(--sf2)}
+.pr b{font-size:23px}.acts button{height:40px}.acts .hide{width:40px}.pr,.sv,.up{overflow-wrap:anywhere}
+.empty{border-radius:17px}.loading-grid{margin-top:14px}.skeleton{min-height:190px;border:1px solid var(--bd);border-radius:17px;background:var(--sf);overflow:hidden}.skeleton span{display:block;height:110px;background:var(--sf2)}.skeleton i{display:block;height:8px;width:65%;background:var(--sf2);border-radius:8px;margin:12px}.skeleton i:last-child{width:45%}
+.drawer:not(.open){display:none}.qty button{width:40px;height:40px}.drawer header{padding:12px 16px;height:auto;min-height:62px}.drawer header b{min-width:0}
+.check.setup{max-width:820px;margin:clamp(4px,3vh,32px) auto;padding:clamp(14px,2.8vw,28px);border-radius:24px;box-shadow:var(--shadow)}
+.setup-intro{padding:clamp(14px,2.6vw,28px);margin-bottom:16px;border:1px solid var(--bd);border-radius:17px;background:linear-gradient(115deg,var(--hero),var(--sf))}
+.setup-intro h1{font-size:clamp(24px,4vw,38px);line-height:1.08;letter-spacing:-.045em;margin:5px 0 7px}
+.scan-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:0}.scan-fields .facet{display:grid;gap:7px;align-content:start}.scan-fields .setup-wide{grid-column:1/-1}
+.scan-fields .label{color:var(--tx);letter-spacing:.08em}.scan-fields .mode-field .chips{gap:3px;background:var(--sf2);padding:4px;border-radius:13px;width:max-content;max-width:100%}.mode-field .chip{border-radius:9px;background:transparent;border-color:transparent}.mode-field .chip.on{background:var(--sf);border-color:var(--bd);box-shadow:0 1px 3px #0001}
+.scan-fields .sort-field{grid-template-columns:auto minmax(0,210px);align-items:center}.scan-fields .sort-field select{width:100%;max-width:none}
+.preset-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.preset-tile{display:flex;align-items:center;text-align:left;gap:9px;min-height:64px;padding:9px 12px;border-radius:13px;border:1px solid var(--bd);background:var(--bg)}.preset-tile .i{color:var(--pr)}.preset-tile b,.preset-tile small{display:block;line-height:1.24}.preset-tile b{font-size:13px}.preset-tile small{color:var(--mt);font-size:11px;margin-top:3px}.preset-tile:hover,.preset-tile[aria-pressed=true]{border-color:var(--pr);background:var(--sel)}
+.setup .scan-actions .btn:not(.ghost),.pf .btn:not(.ghost){min-width:145px;box-shadow:0 4px 12px #0874482c}.scan-help summary{min-height:40px;padding-block:9px}
+.picker{width:min(690px,calc(100% - 24px))}.picker .ph>div{min-width:0;overflow-wrap:anywhere}.picker .ph button{flex:none}
+.mobile-actions{display:none}.tools-shortcuts{gap:6px;flex-wrap:wrap}.tlink{background:#136588}.tlink:hover{background:#104d6a}.tgi{background:#136588}
+@media(max-width:1050px){
+ .tools-shortcuts{display:flex}.masthead .head-secondary,.masthead .sp{display:none}
+ .masthead .logo{flex:1 1 0;margin-right:0;min-width:0}.logo>div{min-width:0}.logo b{overflow:hidden;text-overflow:ellipsis}.masthead .search{min-width:0;max-width:none}
+ main{padding:clamp(12px,2vw,24px) var(--gutter) 26px}
+}
+@media(max-width:600px){
+ .masthead{height:auto;padding:8px 12px;gap:7px;flex-wrap:wrap}.masthead .logo{gap:8px}.logo .mk{width:34px;height:34px}.logo b{font-size:14px}
+ .masthead .search{order:9;flex-basis:100%}.masthead .hb,.masthead .sb{width:42px;padding:0}.masthead .lb{display:none}
+ .picker{top:auto;bottom:0;left:0;transform:none;width:100%;max-height:92%;border-radius:20px 20px 0 0}.ph,.pb,.pf{padding-inline:14px}
+ .facet select,.facet .chip,.facet input[type=search],.chip,.fld,.tlink{height:40px}.facet .chip,.chip{padding-inline:8px}
+}
+@media(max-width:480px){
+ .app{--gutter:12px}.delivery-line{gap:2px 8px}.location-chip{padding-inline:4px}.location-hint{padding-bottom:5px}
+ .check.setup{margin:0 auto;padding:12px;border-radius:17px}.setup-intro{margin-bottom:12px;padding:13px}.setup .scan-actions{position:sticky;bottom:0;z-index:2;margin-top:11px;padding:6px 0;background:var(--sf)}.setup .scan-actions .btn:not(.ghost){width:100%}
+ .scan-fields{grid-template-columns:minmax(0,1fr);gap:11px}.preset-grid{gap:5px}.preset-tile{display:block;min-height:67px;padding:6px}.preset-tile .i{display:none}.preset-tile b{font-size:11.5px}.preset-tile small{font-size:10px}
+ .pagehead{gap:8px;margin-bottom:9px}.pagehead .count{font-size:11px}.tabs{gap:4px}.tabs button{padding-inline:9px}.live{font-size:10px}
+ .desktop-sort,.refine:not(.expanded){display:none}.refine{padding:10px}.refinerow{gap:9px}.facet{gap:5px}.facet select{max-width:135px}
+ .mobile-actions{display:grid;grid-template-columns:minmax(0,.75fr) minmax(0,.8fr) minmax(0,1.35fr);gap:6px;align-items:center;padding:7px var(--gutter) max(7px,env(safe-area-inset-bottom));background:var(--sf);border-top:1px solid var(--bd);box-shadow:0 -4px 18px #0001}.mobile-actions button{padding:0 5px;gap:4px}.mobile-sort{display:flex;align-items:center;gap:4px;font-size:11px;font-weight:750;padding:0 6px;border:1px solid var(--bd);height:42px;border-radius:10px}.mobile-sort select{min-width:0;width:100%;height:40px;border:0;background:transparent;padding:0;font-size:11px}
+ .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.grid.list{grid-template-columns:1fr}.grid .card:hover{transform:none}.im{aspect-ratio:1.4;min-height:90px;padding:9px}.list .im{width:80px;height:auto}.inf{padding:8px;gap:4px}.ti{font-size:12.5px}.brand{font-size:9.5px}.pr b{font-size:19px}.pr s{font-size:11px}.up{font-size:10px}.dc{font-size:12px;left:6px;top:6px;padding:4px 6px}.fv{right:5px;top:5px}.acts button{font-size:11px;gap:3px}.acts .add .i{display:none}
+ .sh h3{font-size:15px}.sh span{text-align:right;font-size:11px}.toast{bottom:calc(68px + env(safe-area-inset-bottom))}
+}
+@media(max-width:340px){
+ .grid:not(.list){grid-template-columns:minmax(0,1fr)}.masthead .logo .mk{display:none}.mobile-actions .btn .i{display:none}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
 }
 `;
   root.innerHTML = '<style>' + CSS + '</style><div class="app" id="app"></div>';
   const app = root.getElementById('app');
 
-  let sideOpen = false;
+  const locationKey = KEY + ':delivery-pincode';
+  let sideOpen = false, locationHint = false, locationRequested = false, lastPincode = '';
+  try { if (!OFFSITE) lastPincode = sessionStorage.getItem(locationKey) || ''; } catch (e) { /* storage unavailable */ }
+  function syncDeliveryLocation() {
+    const { pincode } = deliveryInfo();
+    if (pincode && pincode !== lastPincode) {
+      if (lastPincode || locationRequested) S.locationChanged = true;
+      locationHint = false;
+      lastPincode = pincode;
+      try { sessionStorage.setItem(locationKey, pincode); } catch (e) { /* storage unavailable */ }
+    }
+    return pincode;
+  }
   const chip = (act, id, label, selected) => `<button class="chip${selected ? ' on' : ''}" data-act="${act}" data-id="${esc(id)}" aria-pressed="${selected}">${esc(label)}</button>`;
   function scanUI() {
     return `<div><h4>${ic('scan', 15)}Scan</h4>
@@ -963,15 +1025,17 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
   function scanFields(pick) {
     const deep = pick.mode === 'deep';
     return `<div class="scan-fields">
- ${pick.keyword ? '' : `<div class="facet" role="group" aria-label="Scan mode">${chip('pmode', 'top', 'Top discounts', !deep)}${chip('pmode', 'deep', 'Deep scan', deep)}</div>`}
- ${!deep && !pick.keyword ? `<div class="facet" role="group" aria-label="Scan presets"><span class="label">Presets</span><div class="chips">${[
-    ['steals', '70%+ under ₹50 (grocery steals)', 70, 'under50'], ['high', '80%+ off', 80, ''], ['wide', '50%+ · Any price', 50, '']
-  ].map(([id, label, min, price]) => chip('pscanpreset', id, label, !pick.discounts.length && !pick.maxPrice
-    && pick.minDisc === min && pick.prices.join() === price)).join('')}</div></div>` : ''}
+ ${pick.keyword ? '' : `<div class="facet setup-wide mode-field" role="group" aria-label="Scan mode"><span class="label">Mode</span><div class="chips">${chip('pmode', 'top', 'Top discounts', !deep)}${chip('pmode', 'deep', 'Deep scan', deep)}</div></div>`}
+ ${!deep && !pick.keyword ? `<div class="facet setup-wide" role="group" aria-label="Scan presets"><span class="label">Presets</span><div class="preset-grid">${[
+    ['steals', 'Grocery steals', '70%+ under ₹50', '70%+ under ₹50 (grocery steals)', 70, 'under50', 'bag'],
+    ['high', 'Biggest discounts', '80%+ off', 'Biggest discounts · 80%+ off', 80, '', 'tag'],
+    ['wide', 'Wider search', '50%+ · Any price', 'Wider search · 50%+ · Any price', 50, '', 'scan']
+  ].map(([id, label, description, accessible, min, price, icon]) => `<button class="preset-tile" data-act="pscanpreset" data-id="${id}" aria-label="${accessible}"
+    aria-pressed="${!pick.discounts.length && !pick.maxPrice && pick.minDisc === min && pick.prices.join() === price}">${ic(icon, 16)}<span><b>${label}</b><small>${description}</small></span></button>`).join('')}</div></div>` : ''}
  <div class="facet" role="group" aria-label="Discount bands"><span class="label">Discount</span><div class="chips">${chip('pdiscount', '', 'Any', !pick.discounts.length && !pick.minDisc)}${DISCOUNT_TIERS.map((lo, i) => chip('pdiscount', lo, DISCOUNT_TIERS[i + 1] ? `${lo}–${DISCOUNT_TIERS[i + 1] - 1}%` : `${lo}%+`, pick.discounts.includes(lo))).join('')}${pick.minDisc ? `<span class="count">Min ${pick.minDisc}%</span>` : ''}</div></div>
  <div class="facet" role="group" aria-label="Price bands"><span class="label">Price</span><div class="chips">${chip('pprice', '', 'Any price', !pick.prices.length && !pick.maxPrice)}${Object.entries(PRICE_BANDS).map(([id, [label]]) => chip('pprice', id, label, pick.prices.includes(id))).join('')}${pick.maxPrice ? `<span class="count">Up to ${$inr(pick.maxPrice)}</span>` : ''}</div></div>
- <label class="facet"><span class="label">Sort</span><select data-in="psort">${Object.entries(SORTS).map(([id, [label]]) => `<option value="${id}"${id === pick.sort ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
- ${deep ? `<div class="facet" role="group" aria-label="Categories"><span class="label">Categories</span><div class="chips">${BROWSE_GROUPS.map(g => chip('grp', g.id, g.name, pick.groups.includes(g.id))).join('')}</div>
+ <label class="facet setup-wide sort-field"><span class="label">Sort</span><select data-in="psort">${Object.entries(SORTS).map(([id, [label]]) => `<option value="${id}"${id === pick.sort ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+ ${deep ? `<div class="facet setup-wide" role="group" aria-label="Categories"><span class="label">Categories</span><div class="chips">${BROWSE_GROUPS.map(g => chip('grp', g.id, g.name, pick.groups.includes(g.id))).join('')}</div>
  <div class="row"><button class="chip" data-act="all">Select all</button><button class="chip" data-act="none">Clear</button></div></div>` : ''}
  </div>`;
   }
@@ -1018,7 +1082,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
   function sidebar() {
     return `<aside id="workspace-tools" class="${sideOpen ? 'open' : ''}" aria-label="Tools and settings">
  <div class="row sidehead"><h3>Tools and settings</h3><button class="ib soft" data-act="side" aria-label="Close tools">${ic('x', 17)}</button></div>
- <div class="mob" style="gap:8px;flex-wrap:wrap"><button class="chip" data-act="theme">${ic('moon', 14)}Theme</button><button class="chip" data-act="tgopen">${ic('send', 14)}Telegram ${store.tg.on && tgReady() ? 'on' : 'off'}</button></div>
+ <div class="mob tools-shortcuts"><button class="chip" data-act="theme">${ic('moon', 14)}Theme</button><button class="chip" data-act="tgopen">${ic('send', 14)}Telegram ${store.tg.on && tgReady() ? 'on' : 'off'}</button><button class="chip" data-act="panel">${ic('bag', 14)}Shopping list</button></div>
  ${typeof captureUI === 'function' && !OFFSITE ? captureUI() : scanUI()}
  <div><h4>${ic('sliders', 15)}Custom deal filters</h4>
   <label class="row"><span>Min discount (%)</span><input class="fld" style="width:100px" type="number" min="0" max="100" value="${store.minDisc}" data-in="minDisc"></label>
@@ -1073,10 +1137,10 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
       [true, 'You are on ' + PLATFORM, ''],
       [loc, 'Delivery location set', loc === false ? 'Set your delivery address on ' + PLATFORM + ', then reopen Hunter.' : 'Make sure your delivery address is set on ' + PLATFORM + '.'],
       [typeof GM_xmlhttpRequest === 'function' ? true : null, 'Userscript installed', 'Optional. Recommended for reliable Telegram alerts.'],
-      [tgReady() ? true : null, 'Telegram connected', 'Optional. Press Telegram in the top bar to connect your bot.']
+      [tgReady() ? true : null, 'Telegram connected', 'Optional. Open Telegram alerts from the header or Tools.']
     ];
-    return `<div class="check"><span class="eyebrow">Amazon Now</span><h3>Find the biggest discounts</h3>
- ${S.tried ? scanStatus() + scanDetails() : '<p class="note">Choose your filters, then scan. Top discounts searches Amazon Now; Deep scan checks your selected categories.</p>'}
+    return `<div class="check setup"><div class="setup-intro"><span class="eyebrow">Amazon Now · Deal finder</span><h1>Find the biggest discounts</h1>
+ ${S.tried ? scanStatus() + scanDetails() : '<p class="note">Set your budget and discount range before you scan.</p>'}</div>
  ${S.pick?.inline ? scanFields(S.pick) + `<div class="scan-actions">${startScanButton(S.pick)}</div>` : `<div class="scan-actions"><button class="btn" data-act="${capture ? 'deep' : 'top'}">${ic('scan')}${capture ? 'Auto-scroll page' : 'Top discounts'}</button>${capture ? '' : '<button class="btn ghost" data-act="deep">Deep scan</button><button class="btn ghost" data-act="editfilters">Edit filters</button>'}</div>`}
  <details class="scan-help"><summary>Delivery setup &amp; help</summary>${rows.map(([ok, t, hint]) => `<div class="ck ${ok ? 'ok' : ok === false ? 'no' : 'q'}"><span>${ic(ok ? 'check' : ok === false ? 'x' : 'info', 15)}</span><div><b>${t}</b>${!ok && hint ? `<p>${hint}</p>` : ''}</div></div>`).join('')}</details></div>`;
   }
@@ -1087,14 +1151,15 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
  <div class="im">${p.img ? `<img src="${esc(p.img)}" alt="" loading="lazy">` : ic('bag', 26)}
   <span class="dc">${p.disc}% <small>OFF</small></span>
   <button class="fv ${fav ? 'on' : ''}" data-act="fav" data-id="${esc(p.id)}" aria-label="Save deal" aria-pressed="${fav}" title="${fav ? 'Saved' : 'Save'}">${ic('heart', 16)}</button></div>
- <div class="inf"><div class="brandline"><span class="brand">${esc(p.brand)}</span>${status}</div>
+ <div class="inf"><div class="brandline"><span class="store-tag ${p.unverified ? 'unverified' : ''}">${p.unverified ? 'Unverified' : 'Amazon Now'}</span>${status}</div>
+  ${p.brand ? `<span class="brand">${esc(p.brand)}</span>` : ''}
   <a class="ti" ${p.url ? `href="${esc(p.url)}" target="_blank" rel="noopener"` : ''}>${esc(p.title)}</a>
   <div class="ct">${esc(p.cat)}</div>
   <div class="pr"><b>${$inr(p.price)}</b><s>${$inr(p.mrp)}</s></div>
   <div class="sv">Save ${$inr(p.save)}${p.inStock ? '' : ' · <i>Out of stock</i>'}</div>
   ${p.unit ? `<div class="up">${unitLabel(p)}</div>` : ''}
   ${spark(p)}
-  <div class="acts"><button class="add ${inList ? 'in' : ''}" data-act="add" data-id="${esc(p.id)}">${inList ? ic('check', 16) + 'In list · ' + inList : ic('plus', 16) + 'Add to list'}</button><button class="hide" data-act="hide" data-id="${esc(p.id)}" title="Hide">${ic('eyeoff', 16)}</button></div></div></article>`;
+  <div class="acts"><button class="add ${inList ? 'in' : ''}" data-act="add" data-id="${esc(p.id)}">${inList ? ic('check', 16) + 'In list · ' + inList : ic('plus', 16) + 'Add to list'}</button><button class="hide" data-act="hide" data-id="${esc(p.id)}" aria-label="Hide deal" title="Hide">${ic('eyeoff', 16)}</button></div></div></article>`;
   }
   function bestView(list) {
     if (!list.length) return '';
@@ -1110,25 +1175,28 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     const categories = [...new Set(products.flatMap(categoriesOf).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     const brands = brandOptions(products, S.brandQuery, S.brand);
     const units = new Set(products.map(p => p.unit?.base));
-    const sort = effectiveSort();
     const cats = selected(S.cat), prices = selected(store.priceBand), discounts = selected(store.discountBands);
     for (const c of cats) if (!categories.includes(c)) categories.push(c);
     if (S.unitBase) units.add(S.unitBase);
     const menu = (id, label, count, items) => `<details class="facetmenu" id="${id}" name="deal-facets"><summary class="chip ${count ? 'on' : ''}" data-menu="${id}">${label}${count ? ' · ' + count : ''}</summary><div class="options chips" role="group" aria-label="${label}">${items}</div></details>`;
     const option = (value, label, selected) => `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`;
-    return `<section class="refine" aria-label="Deal filters">
+    return `<section id="deal-filters" class="refine${S.filtersOpen ? ' expanded' : ''}" aria-label="Deal filters">
  <div class="refinerow">
   <div class="facet" role="group" aria-label="Discount bands"><span class="label">Discount</span><div class="chips">${chip('discount', '', 'Any', !discounts.length && !store.minDisc)}${DISCOUNT_TIERS.map((lo, i) => chip('discount', lo, DISCOUNT_TIERS[i + 1] ? `${lo}–${DISCOUNT_TIERS[i + 1] - 1}%` : `${lo}%+`, discounts.includes(lo))).join('')}${store.minDisc ? `<span class="count">Min ${store.minDisc}%</span>` : ''}</div></div>
   ${categories.length > 1 ? menu('categories', 'Category', cats.length, chip('category', '', 'All categories', !cats.length) + categories.map(c => chip('category', c, c, cats.includes(c))).join('')) : ''}
   ${menu('priceoptions', 'Price', prices.length || Number(!!store.maxPrice), chip('priceband', '', 'Any price', !prices.length && !store.maxPrice) + Object.entries(PRICE_BANDS).map(([id, [label]]) => chip('priceband', id, label, prices.includes(id))).join('') + (store.maxPrice ? `<span class="count">Up to ${$inr(store.maxPrice)}</span>` : ''))}
   ${brands.length || S.brandQuery ? `<div class="facet"><label class="label" for="brand-search">Brand</label><input id="brand-search" type="search" data-in="brandQuery" value="${esc(S.brandQuery || '')}" placeholder="Find a brand"><select data-in="brand" aria-label="Filter by brand">${option('', 'All brands', !S.brand)}${brands.map(({ key, label, count }) => option(key, label + ' (' + count + ')', S.brand === key)).join('')}</select></div>` : ''}
   ${Object.keys(UNIT_LABELS).some(unit => units.has(unit)) ? `<label class="facet"><span class="label">Compare</span><select data-in="unitBase">${option('', 'Any unit', !S.unitBase)}${Object.entries(UNIT_LABELS).filter(([unit]) => units.has(unit)).map(([unit, label]) => option(unit, label, S.unitBase === unit)).join('')}</select></label>` : ''}
-  <label class="facet"><span class="label">Sort</span><select data-in="sort">${Object.entries(SORTS).map(([id, [label]]) => option(id, label, sort === id)).join('')}</select></label>
+  <label class="facet desktop-sort"><span class="label">Sort</span>${resultSort()}</label>
   ${S.tab !== 'best' ? `<div class="facet" role="group" aria-label="Card layout">${chip('view', 'grid', 'Grid', store.view === 'grid')}${chip('view', 'list', 'List', store.view === 'list')}</div>` : ''}
   ${menu('signals', 'Deal signals', Number(!!S.preset), Object.entries(PRESETS).map(([id, [label]]) => chip('preset', id, label, S.preset === id)).join(''))}
   ${S.scanning ? '' : '<button class="btn ghost" data-act="editfilters">Edit filters</button>'}
   <button class="reset" data-act="resetfilters">Reset filters</button>
  </div></section>`;
+  }
+  function resultSort() {
+    const sort = effectiveSort();
+    return `<select data-in="sort" aria-label="Sort deals">${Object.entries(SORTS).map(([id, [label]]) => `<option value="${id}"${sort === id ? ' selected' : ''}>${label}</option>`).join('')}</select>`;
   }
   function mainView() {
     if (OFFSITE) return `<main id="main">${offsiteCard()}</main>`;
@@ -1139,7 +1207,8 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
  <div class="tabs" role="group" aria-label="Deal view">${tabs.map(([k, l]) => `<button class="${S.tab === k ? 'on' : ''}" aria-pressed="${S.tab === k}" data-act="tab" data-id="${k}">${l}</button>`).join('')}${S.scanning ? `<span class="live">${ic('scan', 14)}${S.scanMode === 'top' ? 'Fetching top discounts…' : `Scanning ${S.done}/${S.total}`}</span>` : ''}</div>`;
     let body;
     if (S.tab === 'best') {
-      body = bestView(list) || `<div class="empty"><span class="ei">${ic(S.scanning ? 'scan' : 'tag', 26)}</span><b>${S.scanning ? 'Finding the best deals…' : 'No matching deals'}</b>${S.scanning ? 'Deals appear here as Amazon returns them.' : 'Try another discount or price band, or reset your filters.'}</div>`;
+      body = bestView(list) || `<div class="empty"><span class="ei">${ic(S.scanning ? 'scan' : 'tag', 26)}</span><b>${S.scanning ? 'Finding the best deals…' : 'No matching deals'}</b>${S.scanning ? 'Deals appear here as Amazon returns them.' : 'Try another discount or price band, or reset your filters.'}</div>
+       ${S.scanning ? `<div class="grid loading-grid" aria-hidden="true">${'<div class="skeleton"><span></span><i></i><i></i></div>'.repeat(4)}</div>` : ''}`;
     } else {
       const fav = new Set(store.favs);
       const noSaves = S.tab === 'saved' && !fav.size;
@@ -1166,24 +1235,32 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     const active = root.activeElement, focused = active?.dataset;
     const brandCaret = focused?.in === 'brandQuery' ? [active.selectionStart, active.selectionEnd] : null;
     const count = Object.values(store.list).reduce((a, b) => a + b, 0);
-    const pincode = OFFSITE ? '' : deliveryInfo().pincode;
+    const pincode = OFFSITE ? '' : syncDeliveryLocation();
     const pages = S.scanDetails?.reduce((sum, source) => sum + source.pages, 0) || 0;
     const capture = typeof captureUI === 'function' && !OFFSITE;
     app.className = 'app' + (dark ? ' dark' : '');
-    app.innerHTML = `<header>
+    app.innerHTML = `<header class="masthead">
  <div class="logo"><span class="mk">${ic('arrowdown', 20)}</span><div><b>Amazon Now Deals</b><span class="build-badge">v${BUILD.version} · ${BUILD.commit}</span></div></div>
  <form class="search">${ic('search', 17)}<input data-in="q" aria-label="Search deals" placeholder="Filter results or search Amazon Now" value="${esc(S.q)}">${!OFFSITE && !S.scanning ? `<button type="submit" aria-label="Search Amazon Now by keyword" title="Search Amazon Now by keyword">${ic('ext', 15)}</button>` : ''}</form><span class="sp"></span>
  <button class="hb" data-act="side" aria-label="Tools and settings" aria-controls="workspace-tools" aria-expanded="${sideOpen}">${ic('sliders', 16)}<span class="lb">Tools</span></button>
  ${capture || OFFSITE ? '' : S.scanning ? `<button class="sb stop" data-act="stop" aria-label="Stop scan">${ic('stop', 16)}<span class="lb">Stop</span></button>` : `<button class="sb" data-act="top" aria-label="Fetch top discounts">${ic('scan', 16)}<span class="lb">Top discounts</span></button>`}
- <button class="hb tgb" data-act="tgopen" aria-label="Telegram alerts" title="Telegram alerts">${ic('send', 16)}<span class="lb">Telegram</span><span class="dot ${store.tg.on && tgReady() ? 'on' : ''}"></span></button>
- <button class="ib" data-act="theme" title="${dark ? 'Light' : 'Dark'} mode">${ic(dark ? 'sun' : 'moon')}</button>
- <button class="hb" data-act="panel" aria-label="Shopping list" title="Shopping list">${ic('bag')}<span class="lb">List</span>${count ? `<span class="n">${count}</span>` : ''}</button>
+ <button class="hb tgb head-secondary" data-act="tgopen" aria-label="Telegram alerts" title="Telegram alerts">${ic('send', 16)}<span class="lb">Telegram</span><span class="dot ${store.tg.on && tgReady() ? 'on' : ''}"></span></button>
+ <button class="ib head-secondary" data-act="theme" title="${dark ? 'Light' : 'Dark'} mode">${ic(dark ? 'sun' : 'moon')}</button>
+ <button class="hb head-secondary" data-act="panel" aria-label="Shopping list" title="Shopping list">${ic('bag')}<span class="lb">List</span>${count ? `<span class="n">${count}</span>` : ''}</button>
  <button class="ib" data-act="close" title="Close (Esc)">${ic('x')}</button></header>
- ${!OFFSITE ? `<div class="delivery-line">${pincode ? 'Delivering to ' + pincode : 'Set your Amazon Now delivery location'} · Outlet not published</div>` : ''}
+ ${!OFFSITE ? `<div class="delivery-line"><button class="location-chip" data-act="delivery">${ic('bag', 15)}${pincode ? 'Delivering to ' + pincode : 'Set location'}${ic('ext', 12)}</button>
+   ${locationHint ? '<span class="location-hint">Set your 6-digit pincode in <a href="https://www.amazon.in/a/addresses">Amazon addresses</a>, then reopen Amazon Now and scan again.</span>'
+    : S.locationChanged ? '<span class="location-hint" role="status">Location changed. Scan again for this area.</span>' : ''}</div>` : ''}
  ${S.scanning || S.finishedAt ? `<div class="scan-progress" role="status">${S.scanning
    ? `<progress aria-label="Scan sources complete" max="${S.total}" value="${S.done}"></progress><span>${pages} pages · ${S.fetched} items · ${S.done}/${S.total} sources</span>`
    : `<span>${S.ctl.stop ? 'Stopped' : S.ctl.limited ? 'Rate limited' : S.errors ? 'Done with errors' : 'Done'} in ${Math.round((S.finishedAt - S.startedAt) / 1000)}s · ${S.products.size} deals · ${pages} pages</span>`}</div>` : ''}
- <div class="body">${sideOpen ? '<div class="scrim side" data-act="side"></div>' : ''}${sidebar()}${mainView()}</div>${S.panel ? '<div class="scrim" data-act="closepanel"></div>' : ''}${drawer()}${S.pick && !S.pick.inline ? pickerUI() : ''}${S.tgm ? tgModal() : ''}<div class="toast" id="toast"></div>`;
+ <div class="body">${sideOpen ? '<div class="scrim side" data-act="side"></div>' : ''}${sidebar()}${mainView()}</div>
+ ${!OFFSITE && !capture && (S.tried || S.scanning || S.products.size) ? `<nav class="mobile-actions" aria-label="Deal controls">
+   <button class="btn" data-act="${S.scanning ? 'stop' : 'top'}">${ic(S.scanning ? 'stop' : 'scan', 16)}${S.scanning ? 'Stop' : 'Scan'}</button>
+   <button class="btn ghost" data-act="refine" aria-controls="deal-filters" aria-expanded="${!!S.filtersOpen}">${ic('sliders', 16)}Filters</button>
+   <label class="mobile-sort"><span>Sort</span>${resultSort()}</label>
+ </nav>` : ''}
+ ${S.panel ? '<div class="scrim" data-act="closepanel"></div>' : ''}${drawer()}${S.pick && !S.pick.inline ? pickerUI() : ''}${S.tgm ? tgModal() : ''}<div class="toast" id="toast"></div>`;
     const m = root.getElementById('main'); if (m) m.scrollTop = keepScroll;
     const a = root.querySelector('aside'); if (a) a.scrollTop = sideScroll;
     const menu = openMenu && root.getElementById(openMenu.id);
@@ -1194,8 +1271,8 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     }
     if (focused?.in === 'q') { const i = root.querySelector('[data-in=q]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
     else if (focused) {
-      const controls = root.querySelectorAll('.refine [data-act],.refine [data-in],.refine [data-menu],.tabs [data-act],aside [data-in],.scan-fields [data-act],.scan-fields [data-in]');
-      const next = [...controls].find(({ dataset }) => focused.in ? dataset.in === focused.in : focused.menu ? dataset.menu === focused.menu : focused.act && dataset.act === focused.act && dataset.id === focused.id);
+      const controls = root.querySelectorAll('.refine [data-act],.refine [data-in],.refine [data-menu],.tabs [data-act],aside [data-in],.scan-fields [data-act],.scan-fields [data-in],.mobile-actions [data-act],.mobile-actions [data-in]');
+      const next = [...controls].find(({ dataset, offsetWidth }) => offsetWidth && (focused.in ? dataset.in === focused.in : focused.menu ? dataset.menu === focused.menu : focused.act && dataset.act === focused.act && dataset.id === focused.id));
       if (next) {
         next.focus({ preventScroll: true });
         if (brandCaret) next.setSelectionRange(...brandCaret);
@@ -1352,12 +1429,22 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     store._cache = store._cache || {};
     switch (a) {
       case 'close': api.hide(); break;
+      case 'delivery': {
+        const button = nativeLocationButton();
+        if (button) { locationRequested = true; api.hide(); button.click(); }
+        else { locationHint = !locationHint; render(); root.querySelector('[data-act=delivery]')?.focus(); }
+        break;
+      }
       case 'theme': store.theme = app.classList.contains('dark') ? 'light' : 'dark'; save(); render(); break;
       case 'side':
         sideOpen = !sideOpen; render();
         root.querySelector(sideOpen ? 'aside [data-act=side]' : 'header [data-act=side]')?.focus();
         break;
-      case 'panel': S.panel = !S.panel; render(); break;
+      case 'panel': sideOpen = false; S.panel = !S.panel; render(); break;
+      case 'refine':
+        S.filtersOpen = !S.filtersOpen; render();
+        if (S.filtersOpen) root.getElementById('deal-filters')?.scrollIntoView({ block: 'start' });
+        break;
       case 'closepanel': S.panel = false; render(); break;
       case 'grp': S.pick.groups = toggle(S.pick.groups, id); render(); break;
       case 'all': S.pick.groups = BROWSE_GROUPS.map(g => g.id); render(); break;
@@ -1374,6 +1461,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
         if (pick.mode === 'deep') store.groups = pick.groups;
         Object.assign(store, { minDisc: pick.minDisc, discountBands: pick.discounts,
           maxPrice: pick.maxPrice, priceBand: pick.prices, sort: pick.sort, scanConfigured: true });
+        S.locationChanged = false;
         S.pick = false; save(); scan(pick.mode, pick.keyword); break;
       }
       case 'pclose': S.pick = false; render(); break;
