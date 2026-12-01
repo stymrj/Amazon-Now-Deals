@@ -6,7 +6,7 @@
  */
 (function boot() {
   'use strict';
-  const BUILD = { version: '2.4.1', commit: '612b7dc' };
+  const BUILD = { version: '2.4.1', commit: 'f3b4a85' };
   const previous = window.__ANR__;
   if (previous?.build?.version === BUILD.version && previous.build.commit === BUILD.commit) { previous.toggle(); return; }
   if (previous?.destroy) previous.destroy();
