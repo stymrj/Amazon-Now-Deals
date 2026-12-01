@@ -30,7 +30,7 @@ function fixture(t) {
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const stateFile = path.join(directory, 'state.json');
   const calls = [], requests = [], updates = [], warnings = [];
-  let id = 0, blocked = false, beforeReplyMarkup;
+  let id = 0, amazonStatus = 200, beforeReplyMarkup;
   const chat = id => ({ id, type: 'private' });
   const enqueue = partial => updates.push({ update_id: ++id, ...partial });
   const fetch = async (url, options) => {
@@ -40,7 +40,7 @@ function fixture(t) {
       assert.equal(target.searchParams.get('brandId'), env.AMAZON_BRAND_ID);
       const node = target.searchParams.get('nodeId');
       requests.push(node);
-      return blocked ? new Response('', { status: 403 }) :
+      return amazonStatus !== 200 ? new Response('', { status: amazonStatus }) :
         Response.json({ data: { products: catalog[node], metadata: { hasMoreWidgets: false } } });
     }
     assert.equal(target.origin, 'https://api.telegram.org');
@@ -58,7 +58,8 @@ function fixture(t) {
     category: (id, data) => enqueue({ callback_query: {
       id: String(id), from: { id }, data: 'cat:' + data, message: { chat: chat(id), message_id: 7 }
     } }),
-    block: () => { blocked = true; },
+    block: () => { amazonStatus = 403; },
+    setAmazonStatus: status => { amazonStatus = status; },
     onReplyMarkup: callback => { beforeReplyMarkup = callback; },
     seed: state => fs.writeFileSync(stateFile, JSON.stringify(state)),
     messages: id => calls.filter(c => c.method === 'sendMessage' && c.chat_id === id).map(c => c.text),
@@ -157,4 +158,17 @@ test('a category toggle and its next offset reach disk together before editing t
   f.seed(atReply);
   await f.bot().pollOnce();
   assert.deepEqual(f.saved().users[1].categories, ['pantry']);
+});
+
+test('failed HTTP requests do not install an empty cache, and the next /top retries', async t => {
+  const f = fixture(t), bot = f.bot();
+  f.setAmazonStatus(500);
+  f.command(1, '/top');
+  await bot.pollOnce();
+  assert.match(f.messages(1).at(-1), /temporarily unavailable/);
+  f.setAmazonStatus(200);
+  f.command(1, '/top');
+  await bot.pollOnce();
+  assert.match(f.messages(1).at(-1), /95% off/);
+  assert.equal(f.requests.length, 6);
 });
