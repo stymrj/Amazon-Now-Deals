@@ -1,7 +1,7 @@
 const searchPages = 20, aislePages = 8, pageSize = 15;
 const aisle = '204870009031';
 const asin = (source, index) => 'B0' + source + String(index).padStart(7, '0');
-const card = (id, price) => `<div data-asin="${id}" data-component-type="s-search-result"><h2>Fixture Rice ${id}</h2><span data-csa-c-price-to-pay="${price}" data-csa-c-strike-through-price="100"></span></div>`;
+const card = (id, price) => `<div data-asin="${id}" data-component-type="s-search-result"><h2><a href="/tez/dp/${id}">Fixture Rice ${id}</a></h2><span data-csa-c-price-to-pay="${price}" data-csa-c-strike-through-price="100"></span></div>`;
 
 function search(page, refined) {
   if (page > searchPages) return '';
