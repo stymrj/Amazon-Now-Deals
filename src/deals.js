@@ -108,9 +108,7 @@
       for (const sc of scripts) { try { const parsed = JSON.parse(sc.textContent || ''); if (parsed && parsed.almBrandId) return found(parsed.almBrandId, 'page state'); } catch (e) { /* not JSON */ } }
       const hm = document.documentElement.innerHTML.match(/almBrandId['"&:=\s]+([A-Za-z0-9_-]{8,14})/);
       if (hm && hm[1]) return found(hm[1], 'page HTML');
-      if (!store.locationNeedsBrand) {
-        const v = sessionStorage.getItem('__aznowBrandId'); if (v) return found(v, 'session cache');
-      }
+      const v = sessionStorage.getItem('__aznowBrandId'); if (v) return found(v, 'session cache');
       return '';
     } catch (e) { return ''; }
   }
@@ -138,7 +136,7 @@
   }
   function brandId(report) {
     const detected = detectBrandId(report);
-    const bid = detected || (!store.locationNeedsBrand ? store.brandId : '');
+    const bid = detected || store.brandId;
     if (report && !detected) Object.assign(report, { id: bid || '', source: bid ? 'manual setting' : 'not found' });
     if (bid) {
       try { sessionStorage.setItem('__aznowBrandId', bid); } catch (e) { /* storage unavailable */ }
@@ -484,17 +482,17 @@
   // ───────────────────────── Scanner ─────────────────────────
   const RELOAD_LOCATION = 'Reload the page after changing location, then scan again.';
   async function scan(mode, keyword = '') {
-    if (OFFSITE) { toast('Open ' + PLATFORM + ' to fetch live deals.'); return; }
-    syncDeliveryLocation();
-    if (store.locationNeedsBrand) { render(); toast(RELOAD_LOCATION); return; }
     if (S.scanning) return;
+    if (OFFSITE) { toast('Open ' + PLATFORM + ' to fetch live deals.'); return; }
     if (typeof captureUI === 'function') { autoScroll(); return; }
+    syncDeliveryLocation();
+    const debug = { brand: {}, requests: [], firstEmptyHtml: null };
+    if (P.brandId) P.brandId(debug.brand);
+    if (S.locationChanged && !debug.brand.id) { render(); toast(RELOAD_LOCATION); return; }
     const top = mode === 'top';
     const { min, prices } = scanFilters(store);
     const jobs = top ? P.searchJobs(keyword, min, prices) : P.jobs(store).filter(job => mode !== 'deep' || job.kind === 'cat');
     if (!jobs.length) { toast('Pick at least one category'); return; }
-    const debug = { brand: {}, requests: [], firstEmptyHtml: null };
-    if (P.brandId) P.brandId(debug.brand);
     if (P.deliveryInfo) debug.delivery = P.deliveryInfo();
     S.scanning = true; S.ctl = { stop: false, debug, controller: new AbortController() }; S.done = 0; S.errors = 0; S.fetched = 0; S.fetchErrors.clear(); S.total = jobs.length; S.startedAt = Date.now();
     S.usingFallback = false; S.locationChanged = false;
@@ -557,7 +555,7 @@
           if (!ctl.limited) await P.pace(job);
         }
       } catch (e) { if (!ctl.stop) { S.errors++; detail.stop = 'Fetch error'; } }
-      if (!ctl.disposed) { S.done++; scheduleRender(); }
+      S.done++; scheduleRender();
     };
     let nextJob = 0;
     const worker = async () => {
@@ -571,8 +569,8 @@
     for (const detail of queue) {
       if (!detail.stop) detail.stop = ctl.stop ? 'Stopped by you' : 'Rate limit stopped scan';
     }
-    if (ctl.disposed) return;
     if (rq) { clearTimeout(rq); rq = 0; }
+    if (ctl.disposed) return;
     S.scanning = false; S.tried = true; S.finishedAt = Date.now();
     if (!S.usingFallback) recordPrices();
     store.lastScan = Date.now(); save(); render();
@@ -1002,22 +1000,14 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     const { pincode } = deliveryInfo();
     if (pincode && pincode !== lastPincode) {
       if (lastPincode || locationRequested) {
-        S.ctl.disposed = true; stopScan(); clearTimeout(rq); rq = 0;
-        S.products.clear(); S.fetchErrors.clear();
-        Object.assign(S, { locationChanged: true, scanning: false, tried: false, finishedAt: 0,
-          scanDetails: null, ctl: { stop: false }, usingFallback: false });
-        Object.assign(store, { brandId: '', locationNeedsBrand: true, prices: {}, hist: {}, favAt: {}, lastScan: 0 });
-        delete store._cache;
+        S.locationChanged = true;
+        store.brandId = '';
         try { sessionStorage.removeItem('__aznowBrandId'); } catch (e) { /* storage unavailable */ }
         save();
       }
       locationHint = false;
       lastPincode = pincode;
       try { sessionStorage.setItem(locationKey, pincode); } catch (e) { /* storage unavailable */ }
-    }
-    if (store.locationNeedsBrand && detectBrandId()) {
-      delete store.locationNeedsBrand;
-      brandId(); save();
     }
     return pincode;
   }
@@ -1268,7 +1258,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
  <button class="ib" data-act="close" title="Close (Esc)">${ic('x')}</button></header>
  ${!OFFSITE ? `<div class="delivery-line"><button class="location-chip" data-act="delivery">${ic('bag', 15)}${pincode ? 'Delivering to ' + pincode : 'Set location'}${ic('ext', 12)}</button>
    ${locationHint ? '<span class="location-hint">Set your 6-digit pincode in <a href="https://www.amazon.in/a/addresses">Amazon addresses</a>, then reopen Amazon Now and scan again.</span>'
-    : store.locationNeedsBrand || S.locationChanged ? '<span class="location-hint" role="status">' + (store.locationNeedsBrand ? RELOAD_LOCATION : 'Location changed. Scan again for this area.') + '</span>' : ''}</div>` : ''}
+    : S.locationChanged ? '<span class="location-hint" role="status">Location changed. Scan again for this area.</span>' : ''}</div>` : ''}
  ${S.scanning || S.finishedAt ? `<div class="scan-progress" role="status">${S.scanning
    ? `<progress aria-label="Scan sources complete" max="${S.total}" value="${S.done}"></progress><span>${pages} pages · ${S.fetched} items · ${S.done}/${S.total} sources</span>`
    : `<span>${S.ctl.stop ? 'Stopped' : S.ctl.limited ? 'Rate limited' : S.errors ? 'Done with errors' : 'Done'} in ${Math.round((S.finishedAt - S.startedAt) / 1000)}s · ${S.products.size} deals · ${pages} pages</span>`}</div>` : ''}

@@ -75,7 +75,8 @@ const head = src.slice(src.indexOf('(function boot() {'), end);
 const delays = [];
 const lib = (setTimeout => eval(head + `
 var store = { brandId: 'TESTBRAND1', lat: '28.61', lon: '77.20', groups: [] };
-return { extract, normalise, price, first, guessBrand, classifyFetchError, pageResult, extractFromSearchHtml, selfTest, toCSV, fetchPage, esc, jobs: P.jobs, searchJobs: P.searchJobs, groups: GROUPS, brandId, detectBrandId, deliveryInfo, nativeLocationButton, store };
+const save = () => {};
+return { extract, normalise, price, first, guessBrand, classifyFetchError, pageResult, extractFromSearchHtml, selfTest, toCSV, fetchPage, esc, jobs: P.jobs, searchJobs: P.searchJobs, groups: GROUPS, brandId, locInput: P.locInput, deliveryInfo, nativeLocationButton, store };
 })();`))((fn, ms) => { delays.push(ms); fn(); });
 
 const bootGuard = head.slice(0, head.indexOf("  // The page's own window"));
@@ -215,25 +216,21 @@ function renderCards(products) {
   const beforeScopedCalls = referenceCalls.length;
   await lib.fetchPage(cases[0][0], 2, {}, 3);
   check('page Brand ID is reused from session storage even when no longer in the markup', referenceCalls.at(-1)?.[0] === cases[0][1] && referenceCalls.length === beforeScopedCalls + 1);
-  const locationStore = lib.store;
-  Object.assign(locationStore, { _cache: { a: {} }, prices: { a: 1 }, hist: { a: [[1, 1]] }, lastScan: 1, list: { a: 1 } });
-  const oldScan = { stop: false }, locationState = { ctl: oldScan, scanning: true, products: new Map([['a', {}]]), fetchErrors: new Map() };
-  const syncLocation = new Function('deliveryInfo', 'detectBrandId', 'brandId', 'S', 'store', 'stopScan', 'save',
-    'let lastPincode = "122001", locationRequested = false, locationHint = false, rq = 0; const locationKey = "test-pincode"; return ' + grabFn('syncDeliveryLocation'))(
-    () => ({ pincode: '110001' }), lib.detectBrandId, lib.brandId, locationState, locationStore,
-    () => { oldScan.stop = true; }, () => {});
+  const savedDeals = { _cache: { a: {} }, prices: { a: 1 }, hist: { a: [[1, 1]] }, lastScan: 1, list: { a: 1 } };
+  Object.assign(lib.store, savedDeals);
+  const locationState = { products: new Map([['a', {}]]) };
+  let persistedLocationStore;
+  const syncLocation = new Function('deliveryInfo', 'S', 'store', 'save',
+    'let lastPincode = "122001", locationRequested = false, locationHint = false; const locationKey = "test-pincode"; return ' + grabFn('syncDeliveryLocation'))(
+    () => ({ pincode: '110001' }), locationState, lib.store, () => { persistedLocationStore = { ...lib.store }; });
   syncLocation();
-  check('changing pincode disposes the active scan and removes old deal and Brand ID caches while retaining list quantities',
-    oldScan.disposed && oldScan.stop && !locationState.scanning && !locationState.products.size && !locationStore._cache
-    && !Object.keys(locationStore.prices).length && !Object.keys(locationStore.hist).length && !locationStore.lastScan
-    && locationStore.list.a === 1 && !locationStore.brandId && !session.has('__aznowBrandId') && locationStore.locationNeedsBrand);
-  session.set('__aznowBrandId', 'STALEBRAND');
-  syncLocation();
-  check('a changed pincode requires a page Brand ID, not a session cache entry', !lib.brandId() && locationStore.locationNeedsBrand);
+  check('changing pincode invalidates only the Brand ID, preserves deal data and prompts a rescan without saving a lock',
+    locationState.locationChanged && locationState.products.has('a') && !lib.brandId() && !session.has('__aznowBrandId')
+    && !persistedLocationStore.locationChanged && !persistedLocationStore.locationNeedsBrand
+    && Object.entries(savedDeals).every(([key, value]) => persistedLocationStore[key] === value));
   global.document.querySelectorAll = () => [{ textContent: '{"almBrandId":"NEWBRAND1"}' }];
-  syncLocation();
-  check('the Brand ID detected from the new location page unblocks scans and replaces the cache',
-    !locationStore.locationNeedsBrand && lib.brandId() === 'NEWBRAND1' && session.get('__aznowBrandId') === 'NEWBRAND1');
+  check('the Brand ID detected from the location page replaces the cache',
+    lib.brandId() === 'NEWBRAND1' && session.get('__aznowBrandId') === 'NEWBRAND1');
   global.document.querySelectorAll = () => [];
   session.clear();
   lib.store.brandId = '';
@@ -276,12 +273,17 @@ function renderCards(products) {
       for (const p of products) if (!scanState.products.has(p.id)) scanState.products.set(p.id, p);
       return scanState.products.size - before;
     }, () => {}, () => {}, () => {}, msg => toasts.push(msg), 0, () => {});
-  scanStore.locationNeedsBrand = true;
+  scanState.locationChanged = true;
+  session.delete('__aznowBrandId');
+  lib.store.brandId = '';
   await runScan();
-  check('scanning is blocked after a location change without a page Brand ID and prompts for reload',
+  check('scanning is blocked after a location change without a Brand ID and prompts for reload',
     !offsets.length && !scanState.scanning && /Reload the page after changing location/.test(toasts.pop()));
-  delete scanStore.locationNeedsBrand;
+  lib.locInput('brandId', 'MANUALBRAND');
   await runScan();
+  check('entering a manual Brand ID in Tools allows a scan after a location change',
+    !scanState.locationChanged && scanState.ctl.debug.brand.id === 'MANUALBRAND' && offsets.length > 0);
+  lib.locInput('brandId', 'TESTBRAND1');
   check('browser scan follows cursor across empty pages and stops on hasMoreWidgets=false', offsets.join() === '0,24,31', offsets.join());
   offsets.length = 0;
   const fallbackPages = [cursorPage(undefined, true), cursorPage(8, true), cursorPage(undefined, true), cursorPage(undefined, false)];
