@@ -522,11 +522,11 @@ input[type=checkbox]{accent-color:var(--pr);width:16px;height:16px}
 .tgcard.on{border-color:var(--pr)}
 main{flex:1;overflow:auto;padding:22px clamp(14px,3vw,42px) 48px;min-width:0}
 .workspace{max-width:1560px;margin:0 auto}
-.pagehead{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:14px}
+.pagehead{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px}
 .eyebrow{display:block;color:var(--pr);font-size:11px;font-weight:750;letter-spacing:.09em;text-transform:uppercase;margin-bottom:2px}
 .pagehead h1{font-size:clamp(23px,3vw,34px);letter-spacing:-.04em;line-height:1.18}
 .count{flex:none;border-radius:6px;padding:4px 9px;background:var(--sel);color:var(--pr);font-size:12px;font-weight:750}
-.refine{display:grid;gap:10px;background:var(--sf);border:1px solid var(--bd);border-radius:10px;padding:12px 14px;margin-bottom:14px;box-shadow:0 1px 3px rgba(16,25,38,.04)}
+.refine{display:grid;gap:10px;background:var(--sf);border:1px solid var(--bd);border-radius:14px;padding:12px 14px;margin-bottom:18px;box-shadow:0 2px 6px rgba(16,25,38,.04)}
 .refine .label{font-size:11px;color:var(--mt);font-weight:750;letter-spacing:.035em;text-transform:uppercase}
 .refinerow{display:flex;flex-wrap:wrap;align-items:center;column-gap:18px;row-gap:10px}
 .facet{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}
@@ -539,35 +539,37 @@ main{flex:1;overflow:auto;padding:22px clamp(14px,3vw,42px) 48px;min-width:0}
 select{border:1px solid var(--bd);border-radius:7px;background:var(--sf);padding:0 8px;font-size:12px;font-weight:600;max-width:175px}
 .refine .reset{color:var(--pr);font-size:12px;font-weight:750;margin-left:auto}
 .reset:hover{text-decoration:underline}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:14px}
 .grid.list{grid-template-columns:1fr;gap:10px}
-.card{background:var(--sf);border:1px solid var(--bd);border-radius:9px;overflow:hidden;display:flex;flex-direction:column;position:relative;transition:transform .15s,box-shadow .15s}
-.card:hover{transform:translateY(-2px);box-shadow:0 5px 14px rgba(16,18,24,.10)}
+.card{background:var(--sf);border:1px solid var(--bd);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;position:relative;box-shadow:0 2px 6px rgba(16,25,38,.05);transition:transform .15s,box-shadow .15s}
+.card:hover{transform:translateY(-2px);box-shadow:0 8px 22px rgba(16,25,38,.11)}
 .card.oos .im,.card.oos .inf{opacity:.5}
 .list .card{flex-direction:row}.list .card:hover{transform:none}
 .list .im{width:110px;height:110px;flex:none;aspect-ratio:auto}
-.im{height:116px;background:var(--im);color:#546473;position:relative;display:grid;place-items:center;padding:8px}
+.im{height:120px;background:var(--im);color:#546473;position:relative;display:grid;place-items:center;padding:10px;border-bottom:1px solid var(--bd)}
+.list .im{border-bottom:0;border-right:1px solid var(--bd)}
 .im img{width:100%;height:100%;min-height:0;object-fit:contain}
-.dc{position:absolute;left:8px;top:8px;display:grid;justify-items:center;line-height:1.05;background:#058552;color:#fff;border-radius:5px;font-size:13px;font-weight:800;padding:5px 7px}
+.dc{position:absolute;left:9px;top:9px;display:grid;justify-items:center;line-height:1.05;background:#058552;color:#fff;border-radius:7px;font-size:13px;font-weight:800;padding:6px 8px;box-shadow:0 2px 6px #04553638}
 .dc small{font-size:9px;font-weight:700;letter-spacing:.08em}
 .tg{display:inline-flex;align-items:center;gap:3px;background:var(--sel);color:var(--pr);border-radius:4px;font-size:10px;font-weight:800;white-space:nowrap;padding:2px 5px}
-.fv{position:absolute;top:8px;right:8px;width:30px;height:30px;border-radius:7px;background:var(--sf);color:var(--mt);display:grid;place-items:center;border:1px solid var(--bd)}
+.fv{position:absolute;top:9px;right:9px;width:30px;height:30px;border-radius:50%;background:var(--sf);color:var(--mt);display:grid;place-items:center;border:1px solid var(--bd)}
 .fv:hover{color:var(--hot)}
 .fv.on{color:var(--hot)}.fv.on svg{fill:currentColor}
-.inf{padding:9px 10px 10px;display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}
+.inf{padding:10px 12px 12px;display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}
 .brandline{display:flex;justify-content:space-between;align-items:center;gap:4px;min-height:18px}
 .brand{font-size:10px;color:var(--mt);font-weight:800;letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ti{font-size:13px;font-weight:700;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--tx);text-decoration:none}
+.ti{font-size:13px;font-weight:750;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--tx);text-decoration:none}
+.grid:not(.list) .ti{min-height:2.7em}
 a.ti:hover{color:var(--pr)}
 .ct{font-size:11px;color:var(--mt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pr{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin-top:2px}
-.pr b{font-size:19px;font-weight:800;letter-spacing:-.55px}
+.pr b{font-size:20px;font-weight:800;letter-spacing:-.65px;font-variant-numeric:tabular-nums}
 .pr s{color:var(--mt);font-size:12px}
 .sv{font-size:11.5px;color:var(--ok);font-weight:750}
 .sv i{font-style:normal;color:var(--hot)}
 .was{font-size:12px;color:var(--mt)}
-.acts{display:flex;gap:6px;margin-top:auto;padding-top:6px}
-.acts button{flex:1;min-width:0;height:32px;border-radius:6px;font-size:12px;font-weight:750;background:var(--wash);color:var(--ok);display:inline-flex;align-items:center;justify-content:center;gap:5px}
+.acts{display:flex;gap:6px;margin-top:auto;padding-top:8px}
+.acts button{flex:1;min-width:0;height:33px;border-radius:8px;font-size:12px;font-weight:750;background:var(--wash);color:var(--ok);display:inline-flex;align-items:center;justify-content:center;gap:5px}
 .acts button:hover,.acts .add.in{background:var(--ac);color:var(--on)}
 .acts .hide{flex:none;width:32px;background:var(--sf2);color:var(--mt)}
 .acts .hide:hover{background:var(--bd);color:var(--tx)}

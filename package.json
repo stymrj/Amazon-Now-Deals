@@ -1,0 +1,10 @@
+{
+  "name": "amazon-now-deals",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node bot/server.js",
+    "build": "node build.js",
+    "test": "node test-results-tab.js && node test/bot-platform.test.js && node test-bookmark-name.js && node --test test/bot-server.test.js"
+  }
+}
