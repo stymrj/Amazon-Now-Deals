@@ -1443,7 +1443,11 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
       case 'panel': sideOpen = false; S.panel = !S.panel; render(); break;
       case 'refine':
         S.filtersOpen = !S.filtersOpen; render();
-        if (S.filtersOpen) root.getElementById('deal-filters')?.scrollIntoView({ block: 'start' });
+        if (S.filtersOpen) {
+          const panel = root.getElementById('deal-filters');
+          panel?.querySelector('button')?.focus({ preventScroll: true });
+          panel?.scrollIntoView({ block: 'start' });
+        } else root.querySelector('[data-act=refine]')?.focus({ preventScroll: true });
         break;
       case 'closepanel': S.panel = false; render(); break;
       case 'grp': S.pick.groups = toggle(S.pick.groups, id); render(); break;

@@ -616,6 +616,24 @@ function renderCards(products) {
   const changed = loadStore(platform, groups, storage);
   check('subsequent loads retain a changed minimum and sort', changed.minDisc === 30 && changed.sort === 'save');
   const clickCode = src.slice(src.indexOf("  root.addEventListener('click'"), src.indexOf("  document.addEventListener('keydown'"));
+  {
+    const state = {}, focus = [];
+    let click;
+    const root = {
+      addEventListener: (_, handler) => { click = handler; },
+      getElementById: id => id === 'deal-filters' ? {
+        querySelector: selector => selector === 'button' && { focus: () => focus.push('first filter') },
+        scrollIntoView() {}
+      } : null,
+      querySelector: selector => selector === '[data-act=refine]' && { focus: () => focus.push('Filters button') }
+    };
+    new Function('root', 'S', 'store', 'render', clickCode)(root, state, {}, () => {});
+    const toggleFilters = () => click({ target: { closest: () => ({ dataset: { act: 'refine' } }) } });
+    toggleFilters();
+    check('opening mobile filters moves focus to the first filter', state.filtersOpen && focus.at(-1) === 'first filter');
+    toggleFilters();
+    check('closing mobile filters returns focus to the disclosure button', !state.filtersOpen && focus.at(-1) === 'Filters button');
+  }
   const draftHandlers = {};
   const chosen = loadStore(platform, groups, storage);
   const draftState = { products: new Map() };
