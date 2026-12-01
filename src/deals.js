@@ -539,7 +539,7 @@
     const { min, prices } = scanFilters(store);
     const jobs = top ? P.searchJobs(keyword, min, prices) : P.jobs(store).filter(job => mode !== 'deep' || job.kind === 'cat');
     if (!jobs.length) { toast('Pick at least one category'); return; }
-    if (P.deliveryInfo) debug.delivery = P.deliveryInfo();
+    if (P.deliveryInfo) debug.delivery = { pincode: P.deliveryInfo().pincode };
     S.scanning = true; S.ctl = { stop: false, debug, controller: new AbortController() }; S.done = 0; S.errors = 0; S.fetched = 0; S.fetchErrors.clear(); S.total = jobs.length; S.startedAt = Date.now();
     S.usingFallback = false; S.locationChanged = false;
     S.products.clear(); S.shown = CARD_BATCH; S.scanMode = mode; S.lastScanRender = undefined;
@@ -1082,15 +1082,16 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     if (!retired && host.style.display !== 'none') render();
   }
   function watchLocationChange() {
-    const before = deliveryInfo().pincode;
+    const where = () => { const { pincode, label } = deliveryInfo(); return pincode ? pincode + '|' + label : ''; };
+    const before = where();
     let ticks = 0;
     clearInterval(locationWatch);
     locationWatch = setInterval(() => {
       ticks++;
       if (retired || ticks > 120) { clearInterval(locationWatch); return; }
       if (ticks % 3 === 0) void refreshDeliveryLocation();
-      const pincode = deliveryInfo().pincode;
-      if (pincode && pincode !== before) { clearInterval(locationWatch); api.show(); }
+      const now = where();
+      if (now && now !== before) { clearInterval(locationWatch); api.show(); }
     }, 1000);
   }
   const chip = (act, id, label, selected) => `<button class="chip${selected ? ' on' : ''}" data-act="${act}" data-id="${esc(id)}" aria-pressed="${selected}">${esc(label)}</button>`;
@@ -1206,7 +1207,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
   function debugReport() {
     const { minDisc, discountBands, priceBand, maxPrice, groups, sort, stockOnly } = store;
     const { brand, requests, firstEmptyHtml, delivery } = S.ctl.debug || {};
-    return JSON.stringify({ build: BUILD, delivery: delivery || deliveryInfo(), brand, filters: { minDisc, discountBands,
+    return JSON.stringify({ build: BUILD, delivery: { pincode: (delivery || deliveryInfo()).pincode }, brand, filters: { minDisc, discountBands,
       priceBand, maxPrice, groups, sort, stockOnly, tab: S.tab, categories: S.cat, brand: S.brand,
       unit: S.unitBase, preset: S.preset, savedOnly: S.favOnly, newOnly: S.newOnly },
       usingFallback: !!S.usingFallback, requests: requests || [], firstEmptyHtml: firstEmptyHtml || null }, null, 2);
