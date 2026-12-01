@@ -155,6 +155,17 @@ function renderCards(products) {
   };
   await runScan('top');
   check('top scan stops when Amazon repeats a page that advertises another page', topUrls.length === 2);
+
+  const sponsoredPage = '<div data-asin="B0AD000001"><h2>Sponsored Deal</h2><span class="puis-sponsored-label-text">Sponsored</span><span data-csa-c-price-to-pay="10" data-csa-c-strike-through-price="999"></span></div>';
+  topUrls.length = 0;
+  global.window.fetch = async url => {
+    topUrls.push(new URL(url));
+    return resp({ ct: 'text/html', text: topUrls.length === 1 ? sponsoredPage + nextLink : highDeal });
+  };
+  await runScan('top');
+  check('top scan follows Next past a sponsored-only page',
+    topUrls.length === 2 && scanState.products.size === 1 && scanState.products.has('B0FB000004'),
+    'pages fetched: ' + topUrls.length);
   // 5c. 503 twice, then success -> retry with backoff recovers.
   let calls = 0;
   global.window.fetch = async () => { calls++; return calls <= 2 ? resp({ status: 503 }) : resp({ json: fixture }); };

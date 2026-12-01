@@ -310,8 +310,7 @@
           }
           const fresh = ingest(items);
           scheduleRender();
-          // Stop on the last page, or when a page adds nothing and does not promise more.
-          if (items.more === false || (!fresh && (top || items.more !== true))) break;
+          if (items.more === false || (!fresh && (items.more !== true || (top && items.length > 0)))) break;
           offset = items.nextOffset ?? offset + 10;
         }
       } catch (e) { if (!ctl.stop) S.errors++; }
