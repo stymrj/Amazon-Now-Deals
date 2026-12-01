@@ -99,7 +99,7 @@ function createBot({
     }
   }
 
-  async function handle(update) {
+  async function handle(update, commit) {
     const query = update.callback_query;
     const chat = (query?.message || update.message)?.chat;
     if (chat?.type !== 'private' || !Number.isSafeInteger(chat.id) || chat.id <= 0) return;
@@ -121,7 +121,7 @@ function createBot({
           ? user.categories.filter(g => g !== choice)
           : [...user.categories, choice];
       } else return;
-      save();
+      commit();
       await telegram('editMessageReplyMarkup', { ...message, reply_markup: keyboard(user) });
       return;
     }
@@ -171,11 +171,17 @@ function createBot({
     const updates = await telegram('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'callback_query'] });
     for (const update of updates) {
       if (signal?.aborted) break;
-      try { await handle(update); }
+      let saved = false;
+      const commit = () => {
+        if (saved) return;
+        state.offset = update.update_id + 1;
+        state.lastUpdateAt = Date.now();
+        save();
+        saved = true;
+      };
+      try { await handle(update, commit); }
       catch { warn('Telegram update could not be processed.'); }
-      state.offset = update.update_id + 1;
-      state.lastUpdateAt = Date.now();
-      save();
+      commit();
     }
   }
 

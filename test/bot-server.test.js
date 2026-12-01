@@ -30,7 +30,7 @@ function fixture(t) {
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const stateFile = path.join(directory, 'state.json');
   const calls = [], requests = [], updates = [], warnings = [];
-  let id = 0, blocked = false;
+  let id = 0, blocked = false, beforeReplyMarkup;
   const chat = id => ({ id, type: 'private' });
   const enqueue = partial => updates.push({ update_id: ++id, ...partial });
   const fetch = async (url, options) => {
@@ -46,6 +46,7 @@ function fixture(t) {
     assert.equal(target.origin, 'https://api.telegram.org');
     const method = target.pathname.split('/').at(-1), data = JSON.parse(options.body);
     calls.push({ method, ...data });
+    if (method === 'editMessageReplyMarkup') beforeReplyMarkup?.();
     return Response.json({ ok: true, result: method === 'getUpdates' ? updates.filter(update => update.update_id >= data.offset) : true });
   };
   const store = { ...platform,
@@ -58,6 +59,7 @@ function fixture(t) {
       id: String(id), from: { id }, data: 'cat:' + data, message: { chat: chat(id), message_id: 7 }
     } }),
     block: () => { blocked = true; },
+    onReplyMarkup: callback => { beforeReplyMarkup = callback; },
     seed: state => fs.writeFileSync(stateFile, JSON.stringify(state)),
     messages: id => calls.filter(c => c.method === 'sendMessage' && c.chat_id === id).map(c => c.text),
     saved: () => JSON.parse(fs.readFileSync(stateFile, 'utf8')),
@@ -141,4 +143,18 @@ test('long polling accepts a lower update ID after a week of inactivity', async 
   await bot.pollOnce();
   assert.equal(f.calls.at(-1).offset, 2);
   assert.equal(f.messages(1).length, 1);
+});
+
+test('a category toggle and its next offset reach disk together before editing the keyboard', async t => {
+  const f = fixture(t), bot = f.bot();
+  f.command(1, '/categories');
+  f.category(1, 'pantry');
+  let atReply;
+  f.onReplyMarkup(() => { atReply = f.saved(); });
+  await bot.pollOnce();
+  assert.deepEqual(atReply.users[1].categories, ['pantry']);
+  assert.equal(atReply.offset, 3);
+  f.seed(atReply);
+  await f.bot().pollOnce();
+  assert.deepEqual(f.saved().users[1].categories, ['pantry']);
 });
