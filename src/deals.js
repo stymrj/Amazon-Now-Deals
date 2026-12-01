@@ -204,11 +204,11 @@
     const num = t => { if (t == null) return 0; const m = String(t).replace(/,/g, '').match(/\d+(\.\d+)?/); return m ? +m[0] : 0; };
     const out = [], seen = new Set();
     const source = String(html || '');
-    const parts = source.split(/<div\b[^>]*\bdata-asin="([A-Za-z0-9]{10})"[^>]*>/);
-    for (let i = 1; i < parts.length; i += 2) {
-      const asin = parts[i], seg = parts[i + 1] || '';
+    const parts = source.split(/(<div\b[^>]*\bdata-asin="([A-Za-z0-9]{10})"[^>]*>)/);
+    for (let i = 1; i < parts.length; i += 3) {
+      const [opening, asin, seg] = parts.slice(i, i + 3);
       if (seen.has(asin)) continue;
-      if (/puis-sponsored-label-text|sp-sponsored-result/.test(seg.slice(0, 6000))) continue;
+      if (/puis-sponsored-label-text|sp-sponsored-result/.test(opening + seg.slice(0, 6000))) continue;
       const tm = seg.match(/<h2\b[^>]*>([\s\S]{1,1200}?)<\/h2>/i);
       const title = tm ? dec(tm[1].replace(/<[^>]*>/g, '')) : '';
       if (!title) continue;

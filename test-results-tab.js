@@ -130,6 +130,11 @@ function renderCards(products) {
   r = await lib.fetchPage(kwJob, 1, { stop: false });
   check('/s fallback: 2 cards (sponsored skipped), 70% off on first', r.length === 2 && r[0].disc === 70, 'len ' + r.length);
   check('/s fallback cards render', (renderCards(r).match(/<article class="card\b/g) || []).length === 2);
+  const openingTagAd = '<div data-component-type="sp-sponsored-result" data-asin="B0FB000009"><h2>Sponsored Item</h2><span data-csa-c-price-to-pay="10" data-csa-c-strike-through-price="999"></span></div>';
+  const openingTagItems = lib.extractFromSearchHtml(openingTagAd + html, 'Test').items;
+  check('/s skips ads marked only on the opening tag without dropping organic deals',
+    openingTagItems.map(p => p.id).join() === 'B0FB000001,B0FB000003',
+    'ASINs: ' + openingTagItems.map(p => p.id).join());
 
   const topUrls = [];
   const nextLink = '<a class="s-pagination-item s-pagination-next" href="?page=2">Next</a>';
