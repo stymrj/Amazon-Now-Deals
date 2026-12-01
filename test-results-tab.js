@@ -933,6 +933,77 @@ function renderCards(products) {
   fabEvents.click?.({ detail: 0 });
   check('Deals button handles a keyboard click without repeating pointer activation', shows === 1);
 
+  {
+    const vm = require('node:vm');
+    const running = src.match(/const BUILD = \{ version: '([^']+)'/)[1];
+    const cmp = vm.runInNewContext('(' + grabFn('isNewerVersion') + ')');
+    check('release comparison is numeric and rejects invalid versions',
+      cmp('2.10.0', '2.9.10') && cmp('3.0.0', '2.99.0') && !cmp(running, running) && !cmp('2.4.1', running) && !cmp('bad', running));
+    const requests = [];
+    const base = 'https://satyamraj.in/Amazon-Now-Deals/';
+    let version = running, renders = 0, reloads = 0, blocked = false;
+    const context = vm.createContext({
+      lifecycle: new AbortController(), host: { style: { display: 'block' } }, retired: false,
+      window: { __ANR__: { build: { version: running } } },
+      location: { reload: () => { reloads++; } },
+      render: () => { renders++; },
+      fetch: async (url, options) => {
+        requests.push({ url, options });
+        if (blocked) throw new Error('Blocked');
+        return { ok: true, json: async () => ({ version }), text: async () =>
+          '/*! Amazon Now Deals release: ' + version + ' */\nwindow.__ANR__ = {build:{version:' + JSON.stringify(version) + '}};' };
+      }
+    });
+    const update = vm.runInContext('const RELEASE_URL = ' + JSON.stringify(base) + '; const BUILD = {version:' + JSON.stringify(running) + '}; ' +
+      grabFn('isNewerVersion') + '\n' + src.slice(src.indexOf('  let updateVersion ='), src.indexOf('  const api = {')) +
+      '({ checkForUpdate, reloadBuild, banner: () => updateVersion })', context);
+    await update.checkForUpdate();
+    check('manifest fetch bypasses cache without showing an update for the current version',
+      !update.banner() && renders === 0 && requests[0].url.startsWith(base + 'version.json?t=') && requests[0].options.cache === 'no-store');
+    blocked = true;
+    await update.checkForUpdate();
+    check('blocked manifest check is silent', !update.banner() && renders === 0 && reloads === 0);
+    blocked = false;
+    version = '2.10.0';
+    await update.checkForUpdate();
+    check('newer release rerenders to show the update', update.banner() === version && renders === 1);
+    await update.reloadBuild();
+    check('Reload evaluates the refreshed bundle without reloading the page',
+      context.window.__ANR__.build.version === version && requests.at(-1).url.startsWith(base + 'dist/deals.js?t=') &&
+      requests.at(-1).options.cache === 'no-store' && reloads === 0);
+    blocked = true;
+    await update.reloadBuild();
+    check('blocked replacement falls back to reloading the page', reloads === 1);
+
+    let updateClicks = 0, clickUpdate;
+    new Function('root', 'store', 'reloadBuild', clickCode)({ addEventListener: (_, fn) => { clickUpdate = fn; } }, {}, () => { updateClicks++; });
+    clickUpdate({ target: { closest: () => ({ dataset: { act: 'update' } }) } });
+    check('update banner wires the Reload button to the replacement action',
+      updateClicks === 1 && src.includes('Update available v${esc(updateVersion)}') && src.includes('data-act="update">Reload'));
+
+    const dist = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
+    const loader = dist('dist/loader.txt');
+    check('generated manifest, bundle and userscript agree on the release version',
+      JSON.parse(dist('version.json')).version === running && dist('dist/deals.js').startsWith('/*! Amazon Now Deals release: ' + running + ' */\n') &&
+      dist('dist/amazon-now-deals.user.js').includes('// @version      ' + running + '\n'));
+    check('desktop installer installs the same auto-updating loader as mobile',
+      dist('index.html').includes('id="bm" href="' + loader.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"'));
+    const previous = { build: { version: '2.4.1' }, destroy() { this.removed = true; } };
+    let mounts = 0;
+    vm.runInNewContext(decodeURIComponent(loader.slice('javascript:'.length)), {
+      window: { __ANR__: previous }, mount: () => { mounts++; },
+      fetch: async (url, options) => {
+        requests.push({ url, options });
+        return { ok: true, text: async () => bootGuard + 'mount(); })();' };
+      },
+      alert: e => { throw new Error(e); }
+    });
+    await new Promise(setImmediate);
+    check('hosted bookmarklet fetches fresh code and tears down an already-open older panel',
+      previous.removed && mounts === 1 && requests.at(-1).url.startsWith(base + 'dist/deals.js?t=') &&
+      requests.at(-1).options.cache === 'no-store');
+  }
+
   console.log('\n' + (fail ? 'FAIL: ' + fail + ' check(s) failed, ' + pass + ' passed' : 'PASS: all ' + pass + ' checks passed (70 items -> 70 cards)'));
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error('TEST CRASH:', e); process.exit(1); });

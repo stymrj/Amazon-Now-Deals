@@ -6,6 +6,7 @@ const PAGES = 'https://satyamraj.in/Amazon-Now-Deals/';
 const LOADER_OK = true;
 const src = path.join(__dirname, 'src/deals.js');
 let code = fs.readFileSync(src, 'utf8');
+const version = code.match(/const BUILD = \{ version: '(\d+\.\d+\.\d+)',/)[1];
 // The stylesheet is a template string, so terser leaves it alone: squeeze its whitespace first.
 code = code.replace(/(const CSS = `)([\s\S]*?)(`;)/, (_, a, css, b) => a + css.replace(/\s*\n\s*/g, '').replace(/\s*([{};,>])\s*/g, '$1').replace(/;}/g, '}') + b);
 try {
@@ -23,12 +24,15 @@ const loader = !LOADER_OK ? bookmarklet : toUrl("(function(){fetch('" + PAGES + 
 fs.mkdirSync(path.join(__dirname, 'dist'), { recursive: true });
 fs.writeFileSync(path.join(__dirname, 'dist/bookmarklet.txt'), bookmarklet);
 fs.writeFileSync(path.join(__dirname, 'dist/loader.txt'), loader);
-fs.writeFileSync(path.join(__dirname, 'dist/deals.js'), code);
+fs.writeFileSync(path.join(__dirname, 'dist/deals.js'), '/*! Amazon Now Deals release: ' + version + ' */\n' + code);
+fs.writeFileSync(path.join(__dirname, 'version.json'), JSON.stringify({ version }) + '\n');
 // Tampermonkey/Violentmonkey build: loads quietly, adds a floating launcher button.
 const header = `// ==UserScript==
 // @name         PriceDrop Hunter for Amazon Now
 // @namespace    amazon-now-deals
-// @version      2.4.1
+// @version      ${version}
+// @downloadURL  ${PAGES}dist/amazon-now-deals.user.js
+// @updateURL    ${PAGES}dist/amazon-now-deals.user.js
 // @description  Scan Amazon Now by category and keyword, rank deals by real savings, and track price drops between scans.
 // @match        https://www.amazon.in/*
 // @run-at       document-idle
