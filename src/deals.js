@@ -6,7 +6,7 @@
  */
 (function boot() {
   'use strict';
-  const BUILD = { version: '2.4.2', commit: '5687f57' };
+  const BUILD = { version: '2.4.3', commit: '6831bd8' };
   const RELEASE_URL = 'https://satyamraj.in/Amazon-Now-Deals/';
   function isNewerVersion(candidate, current) {
     const valid = /^\d+\.\d+\.\d+$/;
@@ -125,15 +125,50 @@
   }
   const NOW_LOCATION = '#tez-delivery-location, [data-testid="amazon-now-location"], [data-testid="delivery-location"]';
   const NAV_LOCATION = '#nav-global-location-popover-link, #glow-ingress-block';
+  const LOCATION_LABEL_URL = 'https://www.amazon.in/portal-migration/hz/glow/get-location-label?storeContext=generic&pageType=Gateway&actionSource=desktop-modal';
+  let fetchedDelivery = null;
+  const pincodeIn = text => String(text || '').match(/\b[1-9]\d{5}\b/)?.[0] || '';
+  function locationLabel(text) {
+    const label = String(text || '').replace(/[\u200b-\u200f\u2060\ufeff]/g, '').replace(/\s+/g, ' ')
+      .replace(/\b(?:update|change|select|set|choose)(?: your)? (?:delivery )?(?:location|address|pincode)\b/gi, '')
+      .replace(/^\s*(?:deliver(?:ing|y)?)(?: in [\w ]*?)? (?:to|at)\b/i, '').replace(/^[\s,:·•-]+|[\s,:·•-]+$/g, '');
+    if (!label || /^(?:location|address|pincode|hello|sign in)$/i.test(label)) return '';
+    return label.length > 42 ? label.slice(0, 41).trim() + '…' : label;
+  }
   function deliveryInfo() {
+    let label = '';
     for (const selector of ['#glow-ingress-line2', '#glow-ingress-line1', NOW_LOCATION, NAV_LOCATION]) {
       for (const location of document.querySelectorAll(selector)) {
-        const label = [location.textContent, location.getAttribute?.('aria-label')].join(' ');
-        const pincode = label.match(/\b[1-9]\d{5}\b/)?.[0];
-        if (pincode) return { pincode };
+        const text = [location.textContent, location.getAttribute?.('aria-label')].join(' ');
+        const pincode = pincodeIn(text);
+        if (pincode) return { pincode, label: locationLabel(location.textContent) || pincode };
+        if (!label && selector !== '#glow-ingress-line1') label = locationLabel(location.textContent);
       }
     }
-    return { pincode: '' };
+    if (fetchedDelivery?.pincode) return { ...fetchedDelivery };
+    return { pincode: '', label };
+  }
+  // Amazon Now pages often show only an address nickname; ask Amazon for the selected delivery pincode.
+  async function fetchDeliveryInfo(signal) {
+    const found = (pincode, label) => (fetchedDelivery = { pincode, label: locationLabel(label) || pincode });
+    try {
+      const r = await W.fetch(LOCATION_LABEL_URL + '&t=' + Date.now(), { credentials: 'include', cache: 'no-store', signal });
+      if (r.ok) {
+        const data = JSON.parse(await r.text());
+        for (const line of [data.deliveryShortLine, data.deliveryLine2, data.deliveryLine1]) {
+          const pincode = pincodeIn(line);
+          if (pincode) return found(pincode, line);
+        }
+      }
+    } catch (e) { if (signal?.aborted) throw e; }
+    const r = await W.fetch('https://www.amazon.in/?t=' + Date.now(), { credentials: 'include', cache: 'no-store', signal });
+    if (!r.ok) return null;
+    const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+    for (const selector of ['#glow-ingress-line2', '#glow-ingress-line1']) {
+      const line = doc.querySelector(selector)?.textContent, pincode = pincodeIn(line);
+      if (pincode) return found(pincode, line);
+    }
+    return null;
   }
   function nativeLocationButton() {
     for (const selector of [NAV_LOCATION, NOW_LOCATION]) {
@@ -504,7 +539,7 @@
     const { min, prices } = scanFilters(store);
     const jobs = top ? P.searchJobs(keyword, min, prices) : P.jobs(store).filter(job => mode !== 'deep' || job.kind === 'cat');
     if (!jobs.length) { toast('Pick at least one category'); return; }
-    if (P.deliveryInfo) debug.delivery = P.deliveryInfo();
+    if (P.deliveryInfo) debug.delivery = { pincode: P.deliveryInfo().pincode };
     S.scanning = true; S.ctl = { stop: false, debug, controller: new AbortController() }; S.done = 0; S.errors = 0; S.fetched = 0; S.fetchErrors.clear(); S.total = jobs.length; S.startedAt = Date.now();
     S.usingFallback = false; S.locationChanged = false;
     S.products.clear(); S.shown = CARD_BATCH; S.scanMode = mode; S.lastScanRender = undefined;
@@ -959,7 +994,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
 .masthead .logo{margin-right:18px}.masthead .mk{border-radius:13px}.logo b{font-size:16px}.build-badge{margin-top:2px}.masthead .sp{flex:0 1 48px;margin-inline-start:auto}
 .search input,.search button{height:42px}.search input{padding-right:52px}.search button{width:40px;height:40px;right:2px}.search input::placeholder{color:var(--mt)}
 .ib,.hb,.sb,.btn,.btn.ghost{height:42px;border-radius:10px}.ib{width:42px}.hb,.sb{min-width:42px}
-.delivery-line{padding:3px var(--gutter);display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap}.location-chip{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 10px;color:var(--pr);font-weight:750;border-radius:9px}.location-chip:hover{background:var(--sel)}.location-hint a{color:var(--pr)}
+.delivery-line{padding:3px var(--gutter);display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap}.location-chip{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 10px;color:var(--pr);font-weight:750;border-radius:9px}.location-chip:hover{background:var(--sel)}.location-text{max-width:min(62vw,420px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.location-hint a{color:var(--pr)}
 .scan-progress{padding:8px var(--gutter);gap:12px;min-height:34px;background:var(--sel);color:var(--pr)}.scan-progress progress{flex:none;width:clamp(65px,17vw,180px);height:7px;border:0;border-radius:20px;overflow:hidden;background:var(--bd)}.scan-progress progress::-webkit-progress-bar{background:var(--bd)}.scan-progress progress::-webkit-progress-value{background:var(--pr)}
 .workspace{max-width:1520px}.pagehead{align-items:center}.pagehead h1{overflow-wrap:anywhere}.pagehead>div{min-width:0}.pagehead .count{max-width:48%;text-align:right}.tabs{gap:8px}.tabs button{height:40px}
 .refine{box-shadow:var(--shadow);border-radius:16px}.refine .reset{min-height:40px}.facetmenu .options{position:static;margin-top:4px;max-width:100%;box-shadow:none}.facetmenu .chip{white-space:normal;text-align:left}
@@ -1036,6 +1071,28 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
       try { sessionStorage.setItem(locationKey, pincode); } catch (e) { /* storage unavailable */ }
     }
     return pincode;
+  }
+  let locationLoading = false, locationWatch = 0;
+  async function refreshDeliveryLocation() {
+    if (OFFSITE || locationLoading || retired) return;
+    locationLoading = true;
+    if (host.style.display !== 'none' && !deliveryInfo().pincode) render();
+    try { await fetchDeliveryInfo(lifecycle.signal); } catch (e) { /* offline, signed out or closed */ }
+    locationLoading = false;
+    if (!retired && host.style.display !== 'none') render();
+  }
+  function watchLocationChange() {
+    const where = () => { const { pincode, label } = deliveryInfo(); return pincode ? pincode + '|' + label : ''; };
+    const before = where();
+    let ticks = 0;
+    clearInterval(locationWatch);
+    locationWatch = setInterval(() => {
+      ticks++;
+      if (retired || ticks > 120) { clearInterval(locationWatch); return; }
+      if (ticks % 3 === 0) void refreshDeliveryLocation();
+      const now = where();
+      if (now && now !== before) { clearInterval(locationWatch); api.show(); }
+    }, 1000);
   }
   const chip = (act, id, label, selected) => `<button class="chip${selected ? ' on' : ''}" data-act="${act}" data-id="${esc(id)}" aria-pressed="${selected}">${esc(label)}</button>`;
   function scanUI() {
@@ -1150,7 +1207,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
   function debugReport() {
     const { minDisc, discountBands, priceBand, maxPrice, groups, sort, stockOnly } = store;
     const { brand, requests, firstEmptyHtml, delivery } = S.ctl.debug || {};
-    return JSON.stringify({ build: BUILD, delivery: delivery || deliveryInfo(), brand, filters: { minDisc, discountBands,
+    return JSON.stringify({ build: BUILD, delivery: { pincode: (delivery || deliveryInfo()).pincode }, brand, filters: { minDisc, discountBands,
       priceBand, maxPrice, groups, sort, stockOnly, tab: S.tab, categories: S.cat, brand: S.brand,
       unit: S.unitBase, preset: S.preset, savedOnly: S.favOnly, newOnly: S.newOnly },
       usingFallback: !!S.usingFallback, requests: requests || [], firstEmptyHtml: firstEmptyHtml || null }, null, 2);
@@ -1271,11 +1328,14 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     const brandCaret = focused?.in === 'brandQuery' ? [active.selectionStart, active.selectionEnd] : null;
     const count = Object.values(store.list).reduce((a, b) => a + b, 0);
     const pincode = OFFSITE ? '' : syncDeliveryLocation();
+    const deliveryLabel = OFFSITE ? '' : deliveryInfo().label;
+    const where = pincode ? 'Delivering to ' + (deliveryLabel.includes(pincode) ? deliveryLabel : pincode)
+      : deliveryLabel ? 'Delivering to ' + deliveryLabel : locationLoading ? 'Detecting location…' : 'Set location';
     const pages = S.scanDetails?.reduce((sum, source) => sum + source.pages, 0) || 0;
     const capture = typeof captureUI === 'function' && !OFFSITE;
     app.className = 'app' + (dark ? ' dark' : '');
     app.innerHTML = `<header class="masthead">
- <div class="logo"><span class="mk">${ic('arrowdown', 20)}</span><div><b>Amazon Now Deals</b><span class="build-badge">v${BUILD.version} · ${BUILD.commit}</span></div></div>
+ <div class="logo"><span class="mk">${ic('arrowdown', 20)}</span><div><b>Amazon Now Deals</b><span class="build-badge">v${BUILD.version}</span></div></div>
  <form class="search">${ic('search', 17)}<input data-in="q" aria-label="Search deals" placeholder="Filter results or search Amazon Now" value="${esc(S.q)}">${!OFFSITE && !S.scanning ? `<button type="submit" aria-label="Search Amazon Now by keyword" title="Search Amazon Now by keyword">${ic('ext', 15)}</button>` : ''}</form><span class="sp"></span>
  <button class="hb" data-act="side" aria-label="Tools and settings" aria-controls="workspace-tools" aria-expanded="${sideOpen}">${ic('sliders', 16)}<span class="lb">Tools</span></button>
  ${capture || OFFSITE ? '' : S.scanning ? `<button class="sb stop" data-act="stop" aria-label="Stop scan">${ic('stop', 16)}<span class="lb">Stop</span></button>` : `<button class="sb" data-act="top" aria-label="Fetch top discounts">${ic('scan', 16)}<span class="lb">Top discounts</span></button>`}
@@ -1284,7 +1344,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
  <button class="hb head-secondary" data-act="panel" aria-label="Shopping list" title="Shopping list">${ic('bag')}<span class="lb">List</span>${count ? `<span class="n">${count}</span>` : ''}</button>
  <button class="ib" data-act="close" title="Close (Esc)">${ic('x')}</button></header>
  ${updateVersion ? `<div class="update-banner"><span role="status">Update available v${esc(updateVersion)}</span><button class="btn ghost" data-act="update">Reload</button></div>` : ''}
- ${!OFFSITE ? `<div class="delivery-line"><button class="location-chip" data-act="delivery">${ic('bag', 15)}${pincode ? 'Delivering to ' + pincode : 'Set location'}${ic('ext', 12)}</button>
+ ${!OFFSITE ? `<div class="delivery-line"><button class="location-chip" data-act="delivery">${ic('bag', 15)}<span class="location-text">${esc(where)}</span>${ic('ext', 12)}</button>
    ${locationHint ? '<span class="location-hint">Set your 6-digit pincode in <a href="https://www.amazon.in/a/addresses">Amazon addresses</a>, then reopen Amazon Now and scan again.</span>'
     : S.locationChanged ? '<span class="location-hint" role="status">Location changed. Scan again for this area.</span>' : ''}</div>` : ''}
  ${S.scanning || S.finishedAt ? `<div class="scan-progress" role="status">${S.scanning
@@ -1467,7 +1527,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
       case 'update': void reloadBuild(); break;
       case 'delivery': {
         const button = nativeLocationButton();
-        if (button) { locationRequested = true; api.hide(); button.click(); }
+        if (button) { locationRequested = true; api.hide(); button.click(); watchLocationChange(); }
         else { locationHint = !locationHint; render(); root.querySelector('[data-act=delivery]')?.focus(); }
         break;
       }
@@ -1660,16 +1720,18 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
       if (!OFFSITE && typeof captureUI !== 'function' && !S.scanning && !S.tried && !S.products.size && !S.pick) S.pick = scanDraft('top', '', true);
       render();
       void checkForUpdate();
+      void refreshDeliveryLocation();
     },
     hide() { host.style.display = 'none'; document.documentElement.style.overflow = prevOverflow; updateFab(); placeFab(); fab.style.display = 'block'; },
     destroy() {
-      retired = true; lifecycle.abort(); S.ctl.disposed = true; stopScan(); clearTimeout(rq); clearTimeout(tt);
+      retired = true; lifecycle.abort(); S.ctl.disposed = true; stopScan(); clearTimeout(rq); clearTimeout(tt); clearInterval(locationWatch);
       tgToken = '';
       if (host.style.display !== 'none') document.documentElement.style.overflow = prevOverflow;
       host.remove(); fab.remove(); delete window.__ANR__;
     },
     toggle() { host.style.display === 'none' ? api.show() : api.hide(); }
   };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && host.style.display !== 'none') void refreshDeliveryLocation(); }, { signal: lifecycle.signal });
   window.__ANR__ = api;
   console.log('[Amazon Now Deals] v' + BUILD.version + ' · ' + BUILD.commit);
   document.body.appendChild(host);

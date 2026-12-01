@@ -76,7 +76,7 @@ const delays = [];
 const lib = (setTimeout => eval(head + `
 var store = { brandId: 'TESTBRAND1', lat: '28.61', lon: '77.20', groups: [] };
 const save = () => {};
-return { extract, normalise, price, first, guessBrand, classifyFetchError, pageResult, extractFromSearchHtml, selfTest, toCSV, fetchPage, esc, jobs: P.jobs, searchJobs: P.searchJobs, groups: GROUPS, brandId, locInput: P.locInput, deliveryInfo, nativeLocationButton, store };
+return { extract, normalise, price, first, guessBrand, classifyFetchError, pageResult, extractFromSearchHtml, selfTest, toCSV, fetchPage, esc, jobs: P.jobs, searchJobs: P.searchJobs, groups: GROUPS, brandId, locInput: P.locInput, deliveryInfo, nativeLocationButton, locationLabel, fetchDeliveryInfo, store };
 })();`))((fn, ms) => { delays.push(ms); fn(); });
 
 const bootGuard = head.slice(0, head.indexOf("  // The page's own window"));
@@ -107,6 +107,9 @@ for (const [location, label] of [['#glow-ingress-line2', 'Gurugram 122001'], ['#
   document.querySelectorAll = selector => selector.includes(location) ? [{ textContent: '' }, { getAttribute: () => label }] : [];
   check('location detection accepts the active pincode in ' + location, lib.deliveryInfo().pincode === '122001');
 }
+document.querySelectorAll = selector => selector.includes('amazon-now-location') ? [{ textContent: 'Delivering to  Home - HSR Layout\u200c' }] : [];
+check('location chip shows the Amazon Now address label when the page has no pincode', lib.deliveryInfo().label === 'Home - HSR Layout' && !lib.deliveryInfo().pincode);
+check('location labels drop Amazon action text', lib.locationLabel('Update location') === '' && lib.locationLabel('Deliver to Bengaluru 560034\u200c') === 'Bengaluru 560034');
 document.querySelectorAll = () => [{ textContent: 'Apartment 38299107 and invalid 012345' }];
 check('location detection ignores longer numbers and invalid pincodes', !lib.deliveryInfo().pincode);
 const hiddenLocation = { getClientRects: () => [] }, nativeLocation = { getClientRects: () => [1], getAttribute: () => null };
@@ -153,6 +156,17 @@ function renderCards(products) {
 }
 
 (async () => {
+{
+  const oldFetch = global.window.fetch, urls = [];
+  global.window.fetch = async url => { urls.push(url); return { ok: true, text: async () => JSON.stringify({ deliveryShortLine: 'Bengaluru 560034\u200c', deliveryLine2: 'Update location' }) }; };
+  const fetched = await lib.fetchDeliveryInfo();
+  const queryAll = document.querySelectorAll;
+  document.querySelectorAll = () => [];
+  check('the delivery pincode is fetched from Amazon when the page header has none',
+    fetched.pincode === '560034' && /get-location-label/.test(urls[0]) && lib.deliveryInfo().pincode === '560034' && lib.deliveryInfo().label === 'Bengaluru 560034');
+  document.querySelectorAll = queryAll;
+  global.window.fetch = oldFetch;
+}
   console.log('== 1. parser: 70 valid tez items in, 70 renderable products out ==');
   const fixture = JSON.parse(fs.readFileSync(path.join(ROOT, 'fixtures/sample-api.json'), 'utf8'));
   const items = lib.extract(fixture, 'Test');
