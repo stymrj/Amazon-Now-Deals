@@ -6,9 +6,19 @@
  */
 (function boot() {
   'use strict';
-  const BUILD = { version: '2.4.1', commit: 'f3b4a85' };
-  const previous = window.__ANR__;
+  const BUILD = { version: '2.4.2', commit: '5687f57' };
+  const RELEASE_URL = 'https://satyamraj.in/Amazon-Now-Deals/';
+  function isNewerVersion(candidate, current) {
+    const valid = /^\d+\.\d+\.\d+$/;
+    if (typeof candidate !== 'string' || typeof current !== 'string' || !valid.test(candidate) || !valid.test(current)) return false;
+    const incoming = candidate.split('.').map(Number), running = current.split('.').map(Number);
+    for (let i = 0; i < 3; i++) if (incoming[i] !== running[i]) return incoming[i] > running[i];
+    return false;
+  }
+  let previous = window.__ANR__;
+  if (isNewerVersion(previous?.build?.version, BUILD.version)) { previous.show?.(); return; }
   if (previous?.build?.version === BUILD.version && previous.build.commit === BUILD.commit) { previous.toggle(); return; }
+  let tgToken = previous?.takeUpdateToken?.() || '';
   if (previous?.destroy) previous.destroy();
   else if (previous) {
     const legacyHost = document.getElementById('fkm-host');
@@ -28,6 +38,7 @@
     legacyHost?.remove();
     for (const el of document.body.children) if (el.shadowRoot?.querySelector('.f[title^="Open PriceDrop Hunter"]')) { el.remove(); break; }
   }
+  previous = null;
   // The page's own window (a userscript sandbox wraps `window`).
   const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
@@ -779,7 +790,8 @@ header{display:flex;align-items:center;gap:8px;padding:0 22px;height:62px;flex:n
 .dot{position:absolute;top:9px;right:9px;width:8px;height:8px;border-radius:50%;background:var(--mt);box-shadow:0 0 0 2px var(--hd)}
 .dot.on{background:#3ddc84}
 .build-badge{display:inline-block;background:var(--sel);color:var(--pr);border-radius:99px;padding:2px 7px;font-size:10px;font-weight:700;white-space:nowrap}
-.delivery-line,.scan-progress{background:var(--sf);border-bottom:1px solid var(--bd);padding:6px 14px;color:var(--mt);font-size:12px;font-weight:650}
+.delivery-line,.scan-progress,.update-banner{background:var(--sf);border-bottom:1px solid var(--bd);padding:6px 14px;color:var(--mt);font-size:12px;font-weight:650}
+.update-banner{display:flex;gap:8px;align-items:center;justify-content:space-between;padding-inline:var(--gutter);background:var(--sel);color:var(--pr)}.update-banner .btn{width:auto;padding:0 12px}
 .scan-progress{display:flex;align-items:center;gap:10px}.scan-progress progress{width:min(140px,30vw);height:8px;accent-color:var(--pr)}
 .scope-note{border:1px solid var(--bd);border-radius:8px;background:var(--sel);color:var(--tx);padding:10px 12px;margin:0 0 14px;font-size:13px}
 .body{flex:1;display:flex;min-height:0}
@@ -1271,6 +1283,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
  <button class="ib head-secondary" data-act="theme" title="${dark ? 'Light' : 'Dark'} mode">${ic(dark ? 'sun' : 'moon')}</button>
  <button class="hb head-secondary" data-act="panel" aria-label="Shopping list" title="Shopping list">${ic('bag')}<span class="lb">List</span>${count ? `<span class="n">${count}</span>` : ''}</button>
  <button class="ib" data-act="close" title="Close (Esc)">${ic('x')}</button></header>
+ ${updateVersion ? `<div class="update-banner"><span role="status">Update available v${esc(updateVersion)}</span><button class="btn ghost" data-act="update">Reload</button></div>` : ''}
  ${!OFFSITE ? `<div class="delivery-line"><button class="location-chip" data-act="delivery">${ic('bag', 15)}${pincode ? 'Delivering to ' + pincode : 'Set location'}${ic('ext', 12)}</button>
    ${locationHint ? '<span class="location-hint">Set your 6-digit pincode in <a href="https://www.amazon.in/a/addresses">Amazon addresses</a>, then reopen Amazon Now and scan again.</span>'
     : S.locationChanged ? '<span class="location-hint" role="status">Location changed. Scan again for this area.</span>' : ''}</div>` : ''}
@@ -1350,7 +1363,6 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
   }
 
   // ───────────────────────── Telegram alerts ─────────────────────────
-  let tgToken = '';
   store.tg = Object.assign({ on: false, chat: '', minDisc: 60, drops: true, watch: true }, store.tg || {});
   if (Object.hasOwn(store.tg, 'token')) { delete store.tg.token; save(); }
   store.sent = store.sent || {};
@@ -1452,6 +1464,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     store._cache = store._cache || {};
     switch (a) {
       case 'close': api.hide(); break;
+      case 'update': void reloadBuild(); break;
       case 'delivery': {
         const button = nativeLocationButton();
         if (button) { locationRequested = true; api.hide(); button.click(); }
@@ -1598,6 +1611,46 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     const n = S.products.size ? filtered().length : 0;
     fabRoot.querySelector('.n').textContent = n ? String(n) : '';
   }
+  let updateVersion = '', checkingUpdate = false, reloadingBuild = false;
+  async function releaseFile(path) {
+    const response = await fetch(RELEASE_URL + path + '?t=' + Date.now(), { cache: 'no-store', signal: lifecycle.signal });
+    if (!response.ok) throw new Error('Release unavailable');
+    return response;
+  }
+  async function checkForUpdate() {
+    if (checkingUpdate) return;
+    checkingUpdate = true;
+    try {
+      const { version } = await (await releaseFile('version.json')).json();
+      const newer = isNewerVersion(version, BUILD.version) ? version : '';
+      if (!retired && newer !== updateVersion) {
+        updateVersion = newer;
+        if (host.style.display !== 'none') render();
+      }
+    } catch (e) { /* offline or blocked by the page */ }
+    finally { checkingUpdate = false; }
+  }
+  async function reloadBuild() {
+    if (reloadingBuild || !updateVersion) return;
+    reloadingBuild = true;
+    try {
+      const code = await (await releaseFile('dist/deals.js')).text();
+      if (retired) return;
+      const incoming = code.match(/^\/\*! Amazon Now Deals release: (\d+\.\d+\.\d+) \*\//)?.[1];
+      if (!isNewerVersion(incoming, BUILD.version)) throw new Error('Release is not yet available');
+      api.takeUpdateToken = () => {
+        delete api.takeUpdateToken;
+        return tgToken;
+      };
+      if (typeof GM_xmlhttpRequest === 'function') {
+        new Function('window', 'GM_xmlhttpRequest', 'unsafeWindow', code)(window, GM_xmlhttpRequest, W);
+      } else {
+        (0, eval)(code);
+      }
+      if (!isNewerVersion(window.__ANR__?.build?.version, BUILD.version)) throw new Error('Release did not start');
+    } catch (e) { if (!retired || !window.__ANR__) location.reload(); }
+    finally { delete api.takeUpdateToken; reloadingBuild = false; }
+  }
   const api = {
     build: BUILD,
     runSelfTest() { return selfTest(); },
@@ -1606,10 +1659,12 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
       fab.style.display = 'none'; host.style.display = 'block'; document.documentElement.style.overflow = 'hidden';
       if (!OFFSITE && typeof captureUI !== 'function' && !S.scanning && !S.tried && !S.products.size && !S.pick) S.pick = scanDraft('top', '', true);
       render();
+      void checkForUpdate();
     },
     hide() { host.style.display = 'none'; document.documentElement.style.overflow = prevOverflow; updateFab(); placeFab(); fab.style.display = 'block'; },
     destroy() {
       retired = true; lifecycle.abort(); S.ctl.disposed = true; stopScan(); clearTimeout(rq); clearTimeout(tt);
+      tgToken = '';
       if (host.style.display !== 'none') document.documentElement.style.overflow = prevOverflow;
       host.remove(); fab.remove(); delete window.__ANR__;
     },
