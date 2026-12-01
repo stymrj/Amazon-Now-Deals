@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- v2.4.4: panel has its own Amazon Now look: navy header, orange logo mark, yellow pill buttons, thin-bordered cards. Light and dark themes both updated; features unchanged.
 - v2.4.3: the delivery location is fetched automatically from Amazon when the page header shows no pincode, and the chip updates (and the panel reopens) after you pick a new address. The header badge shows only the version.
 - Redesigned the deal workspace with a light toolbar, compact product cards, and visible category, discount, price-band, brand, and unit filters. Custom filters and exports are in Tools.
 - Browser and Telegram bot scans follow Amazon's next-page offset, even when an intermediate page has no products.
