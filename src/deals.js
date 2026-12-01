@@ -18,6 +18,7 @@
   const previous = window.__ANR__;
   if (isNewerVersion(previous?.build?.version, BUILD.version)) { previous.show?.(); return; }
   if (previous?.build?.version === BUILD.version && previous.build.commit === BUILD.commit) { previous.toggle(); return; }
+  let tgToken = previous?.takeUpdateToken?.() || '';
   if (previous?.destroy) previous.destroy();
   else if (previous) {
     const legacyHost = document.getElementById('fkm-host');
@@ -1361,7 +1362,6 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
   }
 
   // ───────────────────────── Telegram alerts ─────────────────────────
-  let tgToken = '';
   store.tg = Object.assign({ on: false, chat: '', minDisc: 60, drops: true, watch: true }, store.tg || {});
   if (Object.hasOwn(store.tg, 'token')) { delete store.tg.token; save(); }
   store.sent = store.sent || {};
@@ -1637,10 +1637,14 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
       if (retired) return;
       const incoming = code.match(/^\/\*! Amazon Now Deals release: (\d+\.\d+\.\d+) \*\//)?.[1];
       if (!isNewerVersion(incoming, BUILD.version)) throw new Error('Release is not yet available');
+      api.takeUpdateToken = () => {
+        delete api.takeUpdateToken;
+        return tgToken;
+      };
       eval(code);
       if (!isNewerVersion(window.__ANR__?.build?.version, BUILD.version)) throw new Error('Release did not start');
     } catch (e) { if (!retired || !window.__ANR__) location.reload(); }
-    finally { reloadingBuild = false; }
+    finally { delete api.takeUpdateToken; reloadingBuild = false; }
   }
   const api = {
     build: BUILD,
@@ -1655,6 +1659,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     hide() { host.style.display = 'none'; document.documentElement.style.overflow = prevOverflow; updateFab(); placeFab(); fab.style.display = 'block'; },
     destroy() {
       retired = true; lifecycle.abort(); S.ctl.disposed = true; stopScan(); clearTimeout(rq); clearTimeout(tt);
+      tgToken = '';
       if (host.style.display !== 'none') document.documentElement.style.overflow = prevOverflow;
       host.remove(); fab.remove(); delete window.__ANR__;
     },

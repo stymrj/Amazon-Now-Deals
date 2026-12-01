@@ -524,7 +524,7 @@ function renderCards(products) {
   let persistedTg;
   const tgInit = src.slice(src.indexOf('  // ───────────────────────── Telegram alerts'), src.indexOf('  async function tgSend('));
   const tgInput = src.slice(src.indexOf("  root.addEventListener('input'"), src.indexOf("  root.addEventListener('change'"));
-  const tgState = new Function('root', 'store', 'P', 'save', tgInit + tgInput + 'return tgReady;')(
+  const tgState = new Function('root', 'store', 'P', 'save', "let tgToken = '';\n" + tgInit + tgInput + 'return tgReady;')(
     { addEventListener: (_, handler) => handler({ target: { dataset: { in: 'tgToken' }, value: 'fresh-fixture' } }) },
     tgStorage, { locInput: () => false }, () => { persistedTg = JSON.stringify(tgStorage); });
   check('Telegram removes previously stored tokens and uses newly entered tokens only in memory',
@@ -942,16 +942,19 @@ function renderCards(products) {
     const requests = [];
     const base = 'https://satyamraj.in/Amazon-Now-Deals/';
     let version = running, renders = 0, reloads = 0, blocked = false;
+    const oldApi = { build: { version: running }, destroy() {} };
     const context = vm.createContext({
       lifecycle: new AbortController(), host: { style: { display: 'block' } }, retired: false,
-      window: { __ANR__: { build: { version: running } } },
+      api: oldApi, window: { __ANR__: oldApi }, tgToken: 'test-fixture',
       location: { reload: () => { reloads++; } },
       render: () => { renders++; },
       fetch: async (url, options) => {
         requests.push({ url, options });
         if (blocked) throw new Error('Blocked');
         return { ok: true, json: async () => ({ version }), text: async () =>
-          '/*! Amazon Now Deals release: ' + version + ' */\nwindow.__ANR__ = {build:{version:' + JSON.stringify(version) + '}};' };
+          '/*! Amazon Now Deals release: ' + version + ' */\n' +
+          bootGuard.replace("version: '" + running + "'", "version: '" + version + "'") +
+          'window.__ANR__ = {build: BUILD, tokenPreserved: tgToken === "test-fixture"}; })();' };
       }
     });
     const update = vm.runInContext('const RELEASE_URL = ' + JSON.stringify(base) + '; const BUILD = {version:' + JSON.stringify(running) + '}; ' +
@@ -971,6 +974,8 @@ function renderCards(products) {
     check('Reload evaluates the refreshed bundle without reloading the page',
       context.window.__ANR__.build.version === version && requests.at(-1).url.startsWith(base + 'dist/deals.js?t=') &&
       requests.at(-1).options.cache === 'no-store' && reloads === 0);
+    check('new boot consumes the in-memory Telegram token only once',
+      context.window.__ANR__.tokenPreserved && !Object.hasOwn(oldApi, 'takeUpdateToken'));
     blocked = true;
     await update.reloadBuild();
     check('blocked replacement falls back to reloading the page', reloads === 1);
