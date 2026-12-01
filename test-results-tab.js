@@ -943,9 +943,10 @@ function renderCards(products) {
     const base = 'https://satyamraj.in/Amazon-Now-Deals/';
     let version = running, renders = 0, reloads = 0, blocked = false;
     const oldApi = { build: { version: running }, destroy() {} };
+    const panelWindow = { __ANR__: oldApi };
     const context = vm.createContext({
       lifecycle: new AbortController(), host: { style: { display: 'block' } }, retired: false,
-      api: oldApi, window: { __ANR__: oldApi }, tgToken: 'test-fixture',
+      api: oldApi, window: panelWindow, panelWindow, tgToken: 'test-fixture',
       location: { reload: () => { reloads++; } },
       render: () => { renders++; },
       fetch: async (url, options) => {
@@ -957,7 +958,7 @@ function renderCards(products) {
           'window.__ANR__ = {build: BUILD, tokenPreserved: tgToken === "test-fixture", scopeDetached: typeof retiringOnly === "undefined"}; })();' };
       }
     });
-    const update = vm.runInContext('(() => { const retiringOnly = true; const RELEASE_URL = ' + JSON.stringify(base) +
+    const update = vm.runInContext('(() => { const retiringOnly = true; const window = panelWindow; const RELEASE_URL = ' + JSON.stringify(base) +
       '; const BUILD = {version:' + JSON.stringify(running) + '}; ' +
       grabFn('isNewerVersion') + '\n' + src.slice(src.indexOf('  let updateVersion ='), src.indexOf('  const api = {')) +
       'return { checkForUpdate, reloadBuild, banner: () => updateVersion }; })()', context);
@@ -978,6 +979,14 @@ function renderCards(products) {
     check('new boot consumes the in-memory Telegram token only once',
       context.window.__ANR__.tokenPreserved && !Object.hasOwn(oldApi, 'takeUpdateToken'));
     check('replacement boots outside the retiring panel scope', context.window.__ANR__.scopeDetached);
+    context.window = {};
+    context.GM_xmlhttpRequest = () => {};
+    context.W = context.window;
+    panelWindow.__ANR__ = oldApi;
+    await update.reloadBuild();
+    check('userscript replacement uses the original wrapped window, not the global window',
+      panelWindow.__ANR__.build.version === version && panelWindow.__ANR__.tokenPreserved &&
+      panelWindow.__ANR__.scopeDetached && !context.window.__ANR__ && reloads === 0);
     blocked = true;
     await update.reloadBuild();
     check('blocked replacement falls back to reloading the page', reloads === 1);

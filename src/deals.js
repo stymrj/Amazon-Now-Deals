@@ -1643,7 +1643,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
         return tgToken;
       };
       if (typeof GM_xmlhttpRequest === 'function') {
-        new Function('GM_xmlhttpRequest', 'unsafeWindow', code)(GM_xmlhttpRequest, W);
+        new Function('window', 'GM_xmlhttpRequest', 'unsafeWindow', code)(window, GM_xmlhttpRequest, W);
       } else {
         (0, eval)(code);
       }
