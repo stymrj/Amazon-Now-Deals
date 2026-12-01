@@ -6,7 +6,7 @@
  */
 (function boot() {
   'use strict';
-  const BUILD = { version: '2.4.0', commit: 'b3b0d39' };
+  const BUILD = { version: '2.4.1', commit: 'f3b4a85' };
   const previous = window.__ANR__;
   if (previous?.build?.version === BUILD.version && previous.build.commit === BUILD.commit) { previous.toggle(); return; }
   if (previous?.destroy) previous.destroy();
@@ -447,7 +447,7 @@
 
   const KEY = P.key;
   const defaults = Object.assign({
-    theme: 'auto', view: 'grid', sort: 'disc', minDisc: 50, discountBands: [], maxPrice: 0, priceBand: '',
+    themeChoice: 'light', view: 'grid', sort: 'disc', minDisc: 50, discountBands: [], maxPrice: 0, priceBand: '',
     stockOnly: true, favs: [], hidden: [], list: {}, prices: {}, lastScan: 0
   }, P.defaults);
   let store;
@@ -1247,8 +1247,9 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
  <div class="df"><div class="row"><span class="note">Total</span><span class="tot">${$inr(tot)}</span></div><div class="row"><span class="note">You save</span><b style="color:var(--ok);font-size:16px">${$inr(mrp - tot)}</b></div>
  <div class="row" style="gap:10px;margin-top:4px"><button class="btn ghost" style="flex:1" data-act="copylist">${ic('copy', 16)}Copy list</button><button class="btn" style="flex:1" data-act="openlinks">${ic('ext', 16)}Open all</button></div></div></div>`;
   }
+  function isDarkTheme() { return store.themeChoice === 'dark'; }
   function render() {
-    const dark = store.theme === 'dark' || (store.theme === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches);
+    const dark = isDarkTheme();
     const keepScroll = (root.getElementById('main') || {}).scrollTop || 0;
     const sideScroll = (root.querySelector('aside') || {}).scrollTop || 0;
     const openMenu = root.querySelector('.facetmenu[open]');
@@ -1457,7 +1458,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
         else { locationHint = !locationHint; render(); root.querySelector('[data-act=delivery]')?.focus(); }
         break;
       }
-      case 'theme': store.theme = app.classList.contains('dark') ? 'light' : 'dark'; save(); render(); break;
+      case 'theme': store.themeChoice = isDarkTheme() ? 'light' : 'dark'; save(); render(); break;
       case 'side':
         sideOpen = !sideOpen; render();
         root.querySelector(sideOpen ? 'aside [data-act=side]' : 'header [data-act=side]')?.focus();
