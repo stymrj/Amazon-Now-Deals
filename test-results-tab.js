@@ -71,12 +71,34 @@ global.DOMParser = class {
 // ---- load the fetch layer: everything up to the OFFSITE line, plus a store stub ----
 const end = src.indexOf('  // Live data can only be read');
 if (end < 0) throw new Error('slice anchor missing in src/deals.js');
-const head = src.slice(src.indexOf('(function () {'), end);
+const head = src.slice(src.indexOf('(function boot() {'), end);
 const delays = [];
 const lib = (setTimeout => eval(head + `
 var store = { brandId: 'TESTBRAND1', lat: '28.61', lon: '77.20', groups: [] };
 return { extract, normalise, price, first, guessBrand, classifyFetchError, pageResult, extractFromSearchHtml, selfTest, toCSV, fetchPage, esc, jobs: P.jobs, searchJobs: P.searchJobs, groups: GROUPS, brandId, deliveryInfo, store };
 })();`))((fn, ms) => { delays.push(ms); fn(); });
+
+const bootGuard = head.slice(0, head.indexOf("  // The page's own window"));
+let legacyRunning = true, stopClicks = 0, hidden = 0, mounts = 0, legacyChange;
+let legacySettings = {};
+const legacyWindow = { __ANR__: { hide: () => { hidden++; } } };
+const legacyRoot = { querySelector: () => legacyRunning ? { click: () => { stopClicks++; } } : null };
+const legacyHost = { shadowRoot: legacyRoot, remove() {} };
+const legacyDocument = { getElementById: () => legacyHost, body: { children: [] } };
+class LegacyObserver {
+  constructor(fn) { legacyChange = fn; }
+  observe() {}
+  disconnect() {}
+}
+new Function('window', 'document', 'MutationObserver', 'mount', bootGuard + 'mount(); })();')(
+  legacyWindow, legacyDocument, LegacyObserver, () => { mounts++; legacySettings.newFavorite = true; });
+check('legacy upgrade signals Stop and does not mount while the outgoing scanner can still save',
+  stopClicks === 1 && !mounts && !hidden);
+legacySettings = { lastScan: 1 };
+legacyRunning = false;
+legacyChange();
+check('legacy upgrade mounts only after the outgoing scan has settled',
+  mounts === 1 && hidden === 1 && legacySettings.newFavorite && legacySettings.lastScan === 1);
 
 // ---- grab unitOf (+ its UNITS table) from the Filtering section ----
 function grabFn(name) {

@@ -4,15 +4,28 @@
  * Search requests, parsing and pagination adapted from jairaj26/amazon-now-deals.
  * Copyright (c) 2026 Jairaj Munirathnam; MIT License (see LICENSE).
  */
-(function () {
+(function boot() {
   'use strict';
   const BUILD = { version: '2.3.0', commit: '36d13b7' };
   const previous = window.__ANR__;
   if (previous?.build?.version === BUILD.version && previous.build.commit === BUILD.commit) { previous.toggle(); return; }
   if (previous?.destroy) previous.destroy();
   else if (previous) {
+    const legacyHost = document.getElementById('fkm-host');
+    const legacyRoot = legacyHost?.shadowRoot;
+    const stop = legacyRoot?.querySelector('[data-act="stop"]');
+    if (stop) {
+      const observer = new MutationObserver(() => {
+        if (legacyRoot.querySelector('[data-act="stop"]')) return;
+        observer.disconnect();
+        if (window.__ANR__ === previous) boot();
+      });
+      observer.observe(legacyRoot, { childList: true, subtree: true });
+      stop.click();
+      return;
+    }
     previous.hide?.();
-    document.getElementById('fkm-host')?.remove();
+    legacyHost?.remove();
     for (const el of document.body.children) if (el.shadowRoot?.querySelector('.f[title^="Open PriceDrop Hunter"]')) { el.remove(); break; }
   }
   // The page's own window (a userscript sandbox wraps `window`).
@@ -422,7 +435,8 @@
   }, P.defaults);
   let store;
   try { store = Object.assign({}, defaults, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { store = Object.assign({}, defaults); }
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* quota/private mode */ } };
+  let retired = false;
+  const save = () => { if (!retired) try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* quota/private mode */ } };
   store.groups = (store.groups || []).filter(id => GROUPS.some(g => g.id === id));
   if (!store.groups.length) store.groups = defaults.groups.slice();
   delete store.auto; // every scan is started by hand
@@ -1480,7 +1494,7 @@ kbd{border:1px solid var(--bd);border-radius:5px;padding:0 5px;font-size:11px;fo
     },
     hide() { host.style.display = 'none'; document.documentElement.style.overflow = prevOverflow; updateFab(); placeFab(); fab.style.display = 'block'; },
     destroy() {
-      lifecycle.abort(); S.ctl.disposed = true; stopScan(); clearTimeout(rq); clearTimeout(tt);
+      retired = true; lifecycle.abort(); S.ctl.disposed = true; stopScan(); clearTimeout(rq); clearTimeout(tt);
       if (host.style.display !== 'none') document.documentElement.style.overflow = prevOverflow;
       host.remove(); fab.remove(); delete window.__ANR__;
     },
