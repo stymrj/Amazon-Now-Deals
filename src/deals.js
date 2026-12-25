@@ -834,7 +834,7 @@ header{display:flex;align-items:center;gap:8px;padding:0 22px;height:62px;flex:n
 .logo b{display:block;font-weight:800;font-size:16px;letter-spacing:-.3px;line-height:1.15}
 .logo small{display:block;color:var(--mt);font-weight:600;font-size:11px;line-height:1.3;margin-top:3px}
 .flag{font-size:10.5px;font-weight:800;background:var(--sf2);border-radius:5px;padding:0 6px;letter-spacing:.03em;text-transform:uppercase}
-.search{flex:1;max-width:540px;min-width:140px;position:relative;display:flex;align-items:center}
+.search{flex:99;max-width:540px;min-width:140px;position:relative;display:flex;align-items:center}
 .search .i{position:absolute;left:13px;color:#7a808c;pointer-events:none}
 .search input{width:100%;height:38px;border:1px solid var(--bd);border-radius:8px;padding:0 40px;background:var(--bg);font-size:14px}
 .search button{position:absolute;right:4px;height:30px;width:30px;display:grid;place-items:center;background:var(--sel);color:var(--pr);border-radius:6px}

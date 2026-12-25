@@ -3,6 +3,7 @@
 ## v2.6.0 — 2026-12-25
 - New: Auto search, next to Top discounts and Deep scan. Hunter runs up to 56 everyday searches on Amazon Now by itself (eight lists plus your own words), biggest discounts first, two pages each at most. It stops when Amazon refuses or the first searches return nothing, and says why.
 - The scan dialog keeps its place when you tap an option.
+- The search box is wider, so its hint is no longer cut off.
 
 ## v2.5.0 — 2026-12-25
 - The sidebar is gone, so deals use the full width. Export, self-test and settings open in a pop-up from the new Tools button.
