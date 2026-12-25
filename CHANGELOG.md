@@ -1,5 +1,8 @@
 # Changelog
 
+## v2.5.0 — 2026-12-25
+- The sidebar is gone, so deals use the full width. Export, self-test and settings open in a pop-up from the new Tools button.
+
 ## Unreleased
 - v2.4.4: panel has its own Amazon Now look: navy header, orange logo mark, yellow pill buttons, thin-bordered cards. Light and dark themes both updated; features unchanged.
 - v2.4.3: the delivery location is fetched automatically from Amazon when the page header shows no pincode, and the chip updates (and the panel reopens) after you pick a new address. The header badge shows only the version.
