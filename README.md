@@ -63,6 +63,7 @@ Keyboard shortcuts: <kbd>/</kbd> search, <kbd>S</kbd> scan setup or stop, <kbd>E
 | Mode | Where it looks | When to use it |
 | --- | --- | --- |
 | **Top discounts** | Amazon Now’s scoped search, with supported price and discount refinements. Each source stops at 20 pages, when a discount-sorted page falls entirely below the selected minimum, or when pagination ends or repeats. | Start here for a quick scan. **Grocery steals** (70%+ under ₹50) is the default preset for a new setup; **Biggest discounts** (80%+) and **Wider search** (50%+ at any price) offer alternatives. |
+| **Auto search** | Up to 56 everyday searches plus your own words, one after another, sorted by discount. Two pages each at most. | Finding deals on things you actually buy. |
 | **Deep scan** | Only the Amazon Now aisles you select (up to 98). Category pagination uses the available cursors; price and discount filtering happens locally. | Search particular categories or cover more of the catalogue. Aisle pages are not ordered by discount, so this mode does not stop early based on the discounts on one page. |
 
 Scans run up to four requests in parallel and back off when Amazon rate-limits requests. **Scan details** shows pages, parsed and kept counts, and why each source stopped. A scoped search can show **Unverified** results if Amazon omits its product-level markers; check the item on Amazon Now before buying. The browser tool uses your signed-in Amazon session and keeps your preferences, list, and history in your browser.
